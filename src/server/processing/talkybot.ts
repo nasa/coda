@@ -1,9 +1,21 @@
 import fetchWithTimeout from "utils/fetch-with-timeout";
-import leoProfanity from "leo-profanity";
+import { englishDataset, englishRecommendedTransformers, RegExpMatcher } from "obscenity";
 import { getMediaOverridesList } from "server/express/routes/db/mediaOverrides";
 import { dateFromAppSeconds } from "utils/formatting";
 import ConsoleLogger from "utils/logging/consoleLogger";
 import { getSourcesWithDataType, getSourceForTalkybotGroup } from "utils/sourceDataTypeMap";
+
+const englishMatcher = new RegExpMatcher({
+  ...englishDataset.build(),
+  ...englishRecommendedTransformers,
+});
+
+// Match Talkybot's censorFullWords behavior, including its word boundaries.
+const censorFullWords = (text: string): string =>
+  text
+    .split(/\b/)
+    .map((word) => (englishMatcher.hasMatch(word) ? "*".repeat(word.length) : word))
+    .join("");
 
 /**
  * Response type for Talkybot data fetch
@@ -69,8 +81,8 @@ export const toTbAudioFileConverted = (af: TbAudioFileNative): TbAudioFileConver
     ),
     duration,
     channel: af.channel.slug,
-    text,
-    textOriginalLanguage,
+    text: censorFullWords(text),
+    textOriginalLanguage: censorFullWords(textOriginalLanguage),
     language: af.transcription?.language ?? "",
     groups: af.channel.groups ?? [],
   };
@@ -246,7 +258,6 @@ async function fetchAndMergeLegacyOverrides({
   // Fetch legacy transcripts for all channels
   const legacyTranscripts: Map<number, LegacyTranscriptEntry[]> = new Map();
   if (transcriptOverrideUrl) {
-    leoProfanity.loadDictionary("en");
     for (let channelNum = 1; channelNum <= 4; channelNum++) {
       try {
         const res = await fetchWithTimeout(
@@ -255,7 +266,7 @@ async function fetchAndMergeLegacyOverrides({
         const transcriptEntries = (await res.json()) as LegacyTranscriptEntry[];
         // Filter bad words
         transcriptEntries.forEach((entry) => {
-          entry[2] = leoProfanity.clean(entry[2]);
+          entry[2] = censorFullWords(entry[2]);
         });
         legacyTranscripts.set(channelNum, transcriptEntries);
       } catch (e) {
