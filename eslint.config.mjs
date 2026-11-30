@@ -60,9 +60,9 @@ export default [
     },
   },
 
-  // Configuration for JavaScript and TypeScript files
+  // Configuration for TypeScript files
   {
-    files: ["**/*.{js,jsx,ts,tsx}"],
+    files: ["**/*.{ts,tsx,mts,cts}"],
     plugins: {
       react,
       "react-hooks": fixupPluginRules(reactHooks),
