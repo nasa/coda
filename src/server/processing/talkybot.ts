@@ -1,21 +1,58 @@
 import fetchWithTimeout from "utils/fetch-with-timeout";
-import { englishDataset, englishRecommendedTransformers, RegExpMatcher } from "obscenity";
+import {
+  englishDataset,
+  englishRecommendedTransformers,
+  RegExpMatcher,
+  parseRawPattern,
+  assignIncrementingIds,
+} from "obscenity";
 import { getMediaOverridesList } from "server/express/routes/db/mediaOverrides";
 import { dateFromAppSeconds } from "utils/formatting";
 import ConsoleLogger from "utils/logging/consoleLogger";
 import { getSourcesWithDataType, getSourceForTalkybotGroup } from "utils/sourceDataTypeMap";
 
+const englishBuild = englishDataset.build();
 const englishMatcher = new RegExpMatcher({
-  ...englishDataset.build(),
+  ...englishBuild,
   ...englishRecommendedTransformers,
 });
 
-// Match Talkybot's censorFullWords behavior, including its word boundaries.
-const censorFullWords = (text: string): string =>
-  text
+// obscenity's whitelist is only consulted inside a single hasMatch call, so the
+// multi-word whitelist entries (e.g. "kung fu", "van dyke") can never suppress a
+// per-token match and polite phrases would get over-masked. Locate those spans
+// once per text (same whitelist transformers obscenity uses) and skip masking
+// any token inside them.
+const whitelistSpanMatcher = new RegExpMatcher({
+  blacklistedTerms: assignIncrementingIds(
+    (englishBuild.whitelistedTerms ?? []).map(parseRawPattern)
+  ),
+  blacklistMatcherTransformers: englishRecommendedTransformers.whitelistMatcherTransformers,
+});
+
+// Intentionally matches Talkybot's censorFullWords (byte-parity with Talkybot's web
+// client): ASCII \b tokens checked one at a time, masked to "*".repeat(len).
+// Known limitation: intra-word obfuscations are NOT caught (punctuation-
+// interrupted words, unicode/Cyrillic lookalikes, accented homoglyphs, and
+// the dataset's only multi-word pattern). Parity is deliberate — ASR
+// transcripts rarely contain obfuscated spellings — so do not "fix" this by
+// switching to full-text span matching; that is a product decision that
+// breaks cross-app parity.
+const censorFullWords = (text: string): string => {
+  const whitelistSpans = whitelistSpanMatcher.getAllMatches(text);
+  let offset = 0;
+  return text
     .split(/\b/)
-    .map((word) => (englishMatcher.hasMatch(word) ? "*".repeat(word.length) : word))
+    .map((word) => {
+      const start = offset;
+      offset += word.length;
+      const end = start + word.length - 1; // endIndex is inclusive
+      const inWhitelist = whitelistSpans.some(
+        (span) => start <= span.endIndex && end >= span.startIndex
+      );
+      return !inWhitelist && englishMatcher.hasMatch(word) ? "*".repeat(word.length) : word;
+    })
     .join("");
+};
 
 /**
  * Response type for Talkybot data fetch
@@ -70,6 +107,12 @@ export const toTbAudioFileConverted = (af: TbAudioFileNative): TbAudioFileConver
       .map((s) => s.text)
       .join(" ") ?? "";
 
+  // English-only matcher runs on original-language text too (CODA is stricter than
+  // Talkybot, which never censors native text). Accepted scope: English profanity
+  // in native text is masked; non-English profanity passes through untouched,
+  // while Latin-script native text can be over-masked and Cyrillic lines can be
+  // masked wholesale (one \b token per line). Do not add native-language datasets
+  // here without a product decision.
   return {
     fileUuid: af.uuid,
     startTime: new Date(
@@ -263,14 +306,26 @@ async function fetchAndMergeLegacyOverrides({
         const res = await fetchWithTimeout(
           `${transcriptOverrideUrl}/transcript-SG${channelNum}.json`
         );
-        const transcriptEntries = (await res.json()) as LegacyTranscriptEntry[];
-        // Filter bad words
-        transcriptEntries.forEach((entry) => {
-          entry[2] = censorFullWords(entry[2]);
-        });
+        const parsed: unknown = await res.json();
+        if (!Array.isArray(parsed)) {
+          throw new Error("Legacy transcript override is not a JSON array");
+        }
+        const transcriptEntries: LegacyTranscriptEntry[] = [];
+        for (const entry of parsed) {
+          // One malformed entry must not discard the whole channel's transcript.
+          // (A throw here would land in the catch below and drop every entry.)
+          if (!Array.isArray(entry) || typeof entry[2] !== "string") {
+            ConsoleLogger.warn(
+              `Skipping malformed legacy transcript entry in SG${channelNum}:`,
+              entry
+            );
+            continue;
+          }
+          transcriptEntries.push([entry[0], entry[1], censorFullWords(entry[2])]);
+        }
         legacyTranscripts.set(channelNum, transcriptEntries);
       } catch (e) {
-        // Channel transcript not found, skip
+        ConsoleLogger.warn(`Skipping legacy transcript override for channel SG${channelNum}:`, e);
       }
     }
   }
