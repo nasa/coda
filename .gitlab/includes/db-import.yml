@@ -16,6 +16,22 @@
     - echo "${DEPLOY_SUDO_PASS}" | sudo -S touch /tmp/somefile
     - PROJECT_DIR=$(pwd)
     - cd /opt/coda
+    - |
+      # The major-version upgrade leaves a --clean dump in the init directory.
+      # Postgres would run it after coda.sql and overwrite data from the import.
+      UPGRADE_DUMP=/d1/coda/db-init/restore-dump.sql
+      if sudo test -f "${UPGRADE_DUMP}"; then
+        sudo mv --backup=numbered -- "${UPGRADE_DUMP}" "${UPGRADE_DUMP}.bak"
+      fi
+      for init_file in /d1/coda/db-init/*; do
+        case "${init_file##*/}" in
+          coda.sql) ;;
+          *.sh|*.sql|*.sql.gz|*.sql.xz|*.sql.zst)
+            echo "Unexpected PostgreSQL initializer: ${init_file}" >&2
+            exit 1
+            ;;
+        esac
+      done
     - cp "${PROJECT_DIR}/coda.sql" /d1/coda/db-init/coda.sql
 
     # Stop docker compose, then remove database files
@@ -28,7 +44,20 @@
     - sudo /usr/bin/docker compose up -d --wait
     - sudo rm -f /d1/coda/db-init/coda.sql
 
-    # Migrations will be run when the apiv1 container restarts
+    # Compose checks that apiv1 started. The time endpoint also verifies its startup migrations.
+    - |
+      for attempt in $(seq 1 30); do
+        if sudo /usr/bin/docker compose exec -T apiv1 node -e \
+          'fetch("http://127.0.0.1:3001/api/v1/time", { signal: AbortSignal.timeout(2000) }).then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))' \
+          > /dev/null 2>&1; then
+          echo "CODA API is responding after database import."
+          exit 0
+        fi
+        sleep 2
+      done
+      echo "CODA API did not become ready after database import." >&2
+      sudo /usr/bin/docker compose logs --tail 80 apiv1
+      exit 1
 
 z:db-import:carbon:
   extends:
