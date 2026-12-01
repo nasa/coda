@@ -72,11 +72,16 @@ services:
       POSTGRES_PASSWORD: ${DB_PASS}
       POSTGRES_DB: ${DB_NAME}
     healthcheck:
-      test: "pg_isready -U postgres && psql --username=postgres --list && psql --username=postgres ${DB_NAME} -c 'SELECT tablename FROM pg_catalog.pg_tables LIMIT 1'"
+      # Check over TCP (-h 127.0.0.1), not the Unix socket. While a first-time init is restoring
+      # /docker-entrypoint-initdb.d/coda.sql, Postgres runs a temporary server that only listens on
+      # the socket, so a socket check reports healthy mid-restore and apiv1 starts too early.
+      test: "pg_isready -h 127.0.0.1 -U postgres && psql -h 127.0.0.1 --username=postgres --list && psql -h 127.0.0.1 --username=postgres ${DB_NAME} -c 'SELECT tablename FROM pg_catalog.pg_tables LIMIT 1'"
       interval: 30s # how often to check health
       timeout: 5s # fail if it takes longer than this
       retries: 6 # max consecutive failures
-      start_period: 15s # db takes about 20 seconds to come up
+      # Failures during start_period don't count, and the first passing check ends it early, so
+      # normal starts (~20s) aren't slowed. The long window covers restoring a prod dump on import.
+      start_period: 15m
     volumes:
       # map the DB data to be stored outside the container
       - ${DOCKER_DB_DATA_DIR}:/var/lib/postgresql/data
