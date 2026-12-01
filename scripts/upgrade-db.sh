@@ -78,6 +78,9 @@ if [ -n "$RUNNING_MAJOR_VERSION" ] && [ "$RUNNING_MAJOR_VERSION" -lt "$TARGET_MA
   DUMP_SIZE=$(wc -c < dump.sql)
   echo "   Dump completed successfully. Size: $DUMP_SIZE bytes"
 
+  # The entrypoint runs psql with ON_ERROR_STOP, so it only prints this after restoring the dump.
+  printf '\\echo CODA_UPGRADE_RESTORE_COMPLETE_%s\n' "${CI_JOB_ID:-$$}" >> dump.sql
+
   echo "2. Preparing init directory..."
   # Clear and recreate init directory to ensure clean state
   echo "$DEPLOY_SUDO_PASS" | sudo -S rm -rf "$DOCKER_DB_INIT_DIR"
