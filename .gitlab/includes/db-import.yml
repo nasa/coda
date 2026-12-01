@@ -8,7 +8,7 @@
   when: manual
   stage: stageless
   needs: ["z:db-export:prod"]
-  timeout: 10 minutes
+  timeout: 30 minutes
   variables:
     GIT_STRATEGY: none
   script:
@@ -22,8 +22,10 @@
     - sudo /usr/bin/docker compose down --remove-orphans
     - sudo rm -rf /d1/coda/postgres
 
-    # Bring docker compose back up, which will use the file at /d1/coda/db-init/coda.sql, then remove it
-    - sudo /usr/bin/docker compose up -d
+    # Bring docker compose back up, which will use the file at /d1/coda/db-init/coda.sql.
+    # --wait blocks until the database healthcheck passes (over TCP, so only after the restore
+    # finishes) and the other services are running, and fails the job if they don't.
+    - sudo /usr/bin/docker compose up -d --wait
     - sudo rm -f /d1/coda/db-init/coda.sql
 
     # Migrations will be run when the apiv1 container restarts

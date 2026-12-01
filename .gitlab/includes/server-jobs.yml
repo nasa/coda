@@ -19,7 +19,10 @@
     - echo "${DEPLOY_SUDO_PASS}" | sudo -S touch /tmp/somefile
     - PROJECT_DIR=$(pwd)
     - cd /opt/coda
-    - sudo docker compose exec database pg_dump -U postgres coda > "${PROJECT_DIR}/coda.sql"
+    # Skip cache_db rows (most of the dump, ~2 GB). The cache rebuilds on demand, and leaving it
+    # out keeps export/import fast. The table schema is still dumped. Full backups are taken by the
+    # scheduled export in run-on-schedule.gitlab-ci.yml.
+    - sudo docker compose exec database pg_dump -U postgres --exclude-table-data=cache_db coda > "${PROJECT_DIR}/coda.sql"
   artifacts:
     paths:
       - coda.sql
