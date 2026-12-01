@@ -78,6 +78,18 @@ if [ -n "$RUNNING_MAJOR_VERSION" ] && [ "$RUNNING_MAJOR_VERSION" -lt "$TARGET_MA
   DUMP_SIZE=$(wc -c < dump.sql)
   echo "   Dump completed successfully. Size: $DUMP_SIZE bytes"
 
+  # The entrypoint stops on the first SQL error. Write the marker at the end in PGDATA
+  # so deploy can verify the restore even if the original container no longer exists.
+  restore_marker="CODA_UPGRADE_RESTORE_COMPLETE_${CI_JOB_ID:-$$}"
+  {
+    cat <<'SQL'
+\getenv coda_upgrade_data_dir PGDATA
+\set coda_upgrade_marker_path :coda_upgrade_data_dir '/.coda-upgrade-restore-complete'
+SQL
+    printf "COPY (SELECT '%s') TO :'coda_upgrade_marker_path';\n" "${restore_marker}"
+    printf '\\echo %s\n' "${restore_marker}"
+  } >> dump.sql
+
   echo "2. Preparing init directory..."
   # Clear and recreate init directory to ensure clean state
   echo "$DEPLOY_SUDO_PASS" | sudo -S rm -rf "$DOCKER_DB_INIT_DIR"
