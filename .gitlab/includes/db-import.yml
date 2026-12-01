@@ -46,6 +46,13 @@
         echo "Cannot inspect PostgreSQL init directory ${DB_INIT_DIR}" >&2
         exit 1
       fi
+      DB_DATA_DIR=$(sudo realpath -m -- "${DOCKER_DB_DATA_DIR:-/d1/coda/postgres}")
+      init_path=$(realpath -m -- "${DB_INIT_DIR}")
+      if [[ "${DB_DATA_DIR}" == / || "${init_path}/" == "${DB_DATA_DIR}/"* ||
+        "${DB_DATA_DIR}/" == "${init_path}/"* ]]; then
+        echo "PostgreSQL data and init directories must be separate. Refusing to remove ${DB_DATA_DIR}." >&2
+        exit 1
+      fi
       # A leftover upgrade dump would run after coda.sql and overwrite data from the import.
       archive_upgrade_dumps
       shopt -s nullglob
@@ -62,7 +69,7 @@
 
     # Stop docker compose, then remove database files
     - sudo /usr/bin/docker compose down --remove-orphans
-    - sudo rm -rf /d1/coda/postgres
+    - sudo rm -rf -- "${DB_DATA_DIR}"
 
     # Bring docker compose back up so PostgreSQL loads coda.sql.
     # --wait blocks until the database healthcheck passes (over TCP, so only after the restore
