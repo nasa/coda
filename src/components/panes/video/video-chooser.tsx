@@ -1,3 +1,4 @@
+import { selectPlaybackVideos } from "store/videos";
 import { FunctionComponent, useState } from "react";
 import { deepEqual, refEqual, useAppSelector } from "utils/useAppSelector";
 import { usePlayheadDate } from "store/hooks";
@@ -22,7 +23,7 @@ const VideoPaneChooser: FunctionComponent<{
   paneInstanceId: number;
   groupDimensions: number[];
 }> = ({ paneInstanceId }) => {
-  const videos = useAppSelector((state) => state.videos, deepEqual);
+  const videos = useAppSelector(selectPlaybackVideos, deepEqual);
   const downlinkNumber = useAppSelector(
     (state) =>
       ((state.framework.paneInstances[paneInstanceId].paneStateData as VideoPaneStateData).channel +

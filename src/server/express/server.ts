@@ -4,7 +4,6 @@ import app from "./restApi";
 import { Server as SocketServer } from "socket.io";
 import { globalValues } from "./global";
 import { setupSocketIO } from "./sockets";
-import { initTalkybotS2sSocket, disconnectTalkybotS2sSocket } from "./talkybotS2sSocket";
 import { startSpacetrackScheduler, stopSpacetrackScheduler } from "./spacetrackScheduler";
 import serverLogger from "utils/logging/serverLogger";
 import { ConsoleLogger } from "../../utils/logging/consoleLogger";
@@ -42,7 +41,8 @@ setupSocketIO();
 server.on("request", app);
 
 // Start the server
-server.listen(3001, () => {
+const listenHost = process.env.NODE_ENV === "development" ? "127.0.0.1" : "0.0.0.0";
+server.listen(3001, listenHost, () => {
   serverLogger.info({ logId: "api-restart" });
 
   if (process.env.OFFLINE_MODE === "true") {
@@ -50,13 +50,6 @@ server.listen(3001, () => {
   } else {
     // Start Space-Track TLE update scheduler
     void startSpacetrackScheduler();
-
-    // Initialize server-to-server socket connection to Talkybot
-    const talkybotS2sSocket = initTalkybotS2sSocket();
-    if (talkybotS2sSocket) {
-      globalValues.talkybotS2sSocket = talkybotS2sSocket;
-      ConsoleLogger.info("TalkybotS2s Socket to Talkybot initialized");
-    }
   }
 });
 
@@ -73,11 +66,6 @@ const gracefulShutdown = async () => {
     globalValues.socketInterval = null;
     ConsoleLogger.info("Socket status interval stopped");
   }
-
-  // Disconnect TalkybotS2s socket to Talkybot
-  disconnectTalkybotS2sSocket();
-  globalValues.talkybotS2sSocket = null;
-  ConsoleLogger.info("TalkybotS2s Socket disconnected");
 
   // Close Socket.IO first
   if (globalValues.socketio) {

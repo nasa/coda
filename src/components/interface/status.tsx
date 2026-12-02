@@ -1,3 +1,4 @@
+import { selectPlaybackVideos } from "store/videos";
 import { deepEqual, refEqual, useAppSelector } from "utils/useAppSelector";
 import styles from "./status.module.css";
 import { useMemo, FunctionComponent } from "react";
@@ -55,7 +56,7 @@ const StatusArea: FunctionComponent<{ largeDisplay: boolean }> = ({ largeDisplay
   const source = useAppSelector((state) => state.framework.source, refEqual);
   const clockDate = usePlayheadDate();
   const sequences: SequencesState = useAppSelector((state) => state.sequences, deepEqual);
-  const videos: VideosState = useAppSelector((state) => state.videos, deepEqual);
+  const videos: VideosState = useAppSelector(selectPlaybackVideos, deepEqual);
   const photos: PhotosState = useAppSelector((state) => state.photos, deepEqual);
   const gps: GPSState = useAppSelector((state) => state.gps, deepEqual);
   const ephemera: EphemeraState = useAppSelector((state) => state.ephemera, deepEqual);

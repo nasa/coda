@@ -1,3 +1,4 @@
+import { selectPlaybackVideos } from "store/videos";
 import { FunctionComponent, useEffect, useState } from "react";
 import ClockInterval from "components/framework/ClockInterval";
 import { deepEqual, refEqual, useAppSelector } from "utils/useAppSelector";
@@ -69,7 +70,7 @@ const RightButtons: FunctionComponent<{
 }> = ({ paneInstanceId, paneStateData, groupDimensions }) => {
   const dispatch = useAppDispatch();
   const paneInstances = useAppSelector((state) => state.framework.paneInstances, deepEqual);
-  const videos = useAppSelector((state) => state.videos, deepEqual);
+  const videos = useAppSelector(selectPlaybackVideos, deepEqual);
   const source = useAppSelector((state) => state.framework.source, refEqual);
   const playheadDate = usePlayheadDate();
 
@@ -262,7 +263,7 @@ export const VideoDLPaneControls: FunctionComponent<{
   paneInstanceId: number;
   groupDimensions: number[];
 }> = ({ paneInstanceId, groupDimensions }) => {
-  const videos = useAppSelector((state) => state.videos, deepEqual);
+  const videos = useAppSelector(selectPlaybackVideos, deepEqual);
   const playheadDate = usePlayheadDate();
   const playheadDateObj = new Date(playheadDate);
   const [appSeconds, setLocalAppSeconds] = useState(0);
@@ -308,7 +309,7 @@ export const VideoOtherPaneControls: FunctionComponent<{
   groupDimensions: number[];
 }> = ({ paneInstanceId, groupDimensions }) => {
   const dispatch = useAppDispatch();
-  const videos = useAppSelector((state) => state.videos, deepEqual);
+  const videos = useAppSelector(selectPlaybackVideos, deepEqual);
   const playheadDate = usePlayheadDate();
   const playheadDateObj = new Date(playheadDate);
   const [appSeconds, setLocalAppSeconds] = useState(0);

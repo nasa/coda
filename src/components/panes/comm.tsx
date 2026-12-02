@@ -17,7 +17,9 @@ import { usePlayheadDate } from "store/hooks";
 import { MuteButton } from "components/panes/video/video-controls";
 import { setAppSeconds } from "store/clock";
 import { dateFromAppSeconds } from "utils/formatting";
+import { getTalkybotAudioUrl } from "utils/talkybot";
 import ClockInterval from "components/framework/ClockInterval";
+import TalkybotConnectionNotice from "./talkybotConnectionNotice";
 
 export const channelColors = [
   "#653939",
@@ -317,10 +319,10 @@ export const CommControls: FunctionComponent<{
   );
 };
 
-/** Represents an audio file that's currently active for playback */
-type ActiveAudioFile = {
-  file: TbAudioFileConverted | null;
-  playOffset: number;
+/** Per-channel audio playback state */
+type ChannelAudioState = {
+  srcUrl: string;
+  playOffset: number; // seconds into the clip; -1 means pause
 };
 
 /** Represents a processed utterance for display */
@@ -337,6 +339,7 @@ type DisplayUtterance = {
 const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceId }) => {
   const audioFiles = useAppSelector((state) => state.talkybot.audioFiles, deepEqual);
   const talkybotMetadata = useAppSelector((state) => state.talkybot.metadata, deepEqual);
+  const connectionError = useAppSelector((state) => state.talkybot.connectionError, refEqual);
   const hasAudioFiles = audioFiles && audioFiles.length > 0;
   const channelTimingMap = useMemo(() => buildChannelTimingMap(audioFiles), [audioFiles]);
 
@@ -381,11 +384,10 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
     dispatch,
     paneInstanceId,
   ]);
-  const [activeAudioFile, setActiveAudioFile] = useState<ActiveAudioFile>({
-    file: null,
-    playOffset: -1,
-  });
-  const [srcUrl, setSrcUrl] = useState("");
+  // Per-channel audio state: channel name → { srcUrl, playOffset }
+  const [channelAudioStates, setChannelAudioStates] = useState<Map<string, ChannelAudioState>>(
+    new Map()
+  );
 
   // Transcript state
   const [filterText, setFilterText] = useState("");
@@ -393,9 +395,15 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
   // Clock state from Redux
   const playheadDate = usePlayheadDate();
   const isRunning = useAppSelector((state) => state.clock.isRunning, refEqual);
+  const appSecondsAtStartStop = useAppSelector(
+    (state) => state.clock.appSecondsAtStartStop,
+    refEqual
+  );
+  const startStopTimestamp = useAppSelector((state) => state.clock.startStopTimestamp, refEqual);
   const [appSeconds, setLocalAppSeconds] = useState(0);
 
-  const audioPlayerRef = useRef<HTMLAudioElement>(null);
+  // Per-channel audio element refs: channel name → HTMLAudioElement
+  const channelAudioRefs = useRef<Map<string, HTMLAudioElement>>(new Map());
   const activeUtteranceRef = useRef<HTMLDivElement>(null);
   const lastProcessedMetadataRef = useRef<FetchMetadata | null>(null);
 
@@ -428,78 +436,107 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
     }));
   }, [allChannelTimings]);
 
-  // Find and set the active audio file for the current playhead position
+  // Compute per-channel audio state from the current playhead position.
+  // Each selected channel independently finds its active clip (if any).
   useEffect(() => {
-    if (!allChannelTimings.length || paneStateData.isMuted) {
-      return;
-    }
+    const selectedChannels = paneStateData.sgChannels || [];
+    const nextStates = new Map<string, ChannelAudioState>();
 
-    let foundActive = false;
-    for (const timing of allChannelTimings) {
-      const { file } = timing;
-
-      if (appSeconds >= timing.startSeconds && appSeconds <= timing.endSeconds) {
-        const newSrcUrl =
-          file.audioUrl ||
-          `${import.meta.env.VITE_PUBLIC_TALKYBOT_URL}/api/v1/external/audiofiles/${file.fileUuid}/file`;
-
-        if (srcUrl !== newSrcUrl) {
-          setSrcUrl(newSrcUrl);
-        }
-        setActiveAudioFile({
-          file,
-          playOffset:
-            appSeconds - timing.startSeconds < file.duration
-              ? appSeconds - timing.startSeconds
-              : -1,
-        });
-
-        foundActive = true;
-        break;
-      }
-    }
-
-    if (!foundActive) {
-      setActiveAudioFile({
-        file: null,
-        playOffset: -1,
-      });
-      setSrcUrl("");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- srcUrl intentionally excluded to prevent infinite loops; effect sets srcUrl based on playhead position
-  }, [allChannelTimings, appSeconds, paneStateData.isMuted, paneStateData.sgChannels]);
-
-  // Cue the audio and figure out whether to play or pause
-  useEffect(() => {
-    if (!audioPlayerRef.current || srcUrl === "") {
-      return;
-    }
-    const isPlaying =
-      audioPlayerRef.current.currentTime > 0 &&
-      !audioPlayerRef.current.paused &&
-      !audioPlayerRef.current.ended &&
-      audioPlayerRef.current.readyState > audioPlayerRef.current.HAVE_CURRENT_DATA;
-
-    if (activeAudioFile.playOffset > -1) {
-      if (Math.abs(audioPlayerRef.current.currentTime - activeAudioFile.playOffset) > 1) {
-        audioPlayerRef.current.currentTime = activeAudioFile.playOffset;
+    for (const channel of selectedChannels) {
+      if (paneStateData.isMuted) {
+        nextStates.set(channel, { srcUrl: "", playOffset: -1 });
+        continue;
       }
 
-      try {
-        if (isRunning && paneStateData.ready) {
-          if (!isPlaying && srcUrl !== "") {
-            audioPlayerRef.current.play();
+      const timings = channelTimingMap.get(channel) ?? [];
+      let found = false;
+
+      for (const timing of timings) {
+        if (appSeconds >= timing.startSeconds && appSeconds <= timing.endSeconds) {
+          const { file } = timing;
+          // Transcript-only overrides have no audio
+          let srcUrl = "";
+          if (!file.override || file.audioUrl) {
+            // Use audioUrl if available (for legacy overrides with audio), otherwise stream
+            // directly from Talkybot. CODA is a native Talkybot client now: the shared
+            // .fit.nasa.gov auth cookie gates per-user access, and the <audio> element below
+            // sends it via crossOrigin="use-credentials".
+            srcUrl = file.audioUrl || getTalkybotAudioUrl(file.fileUuid);
           }
-        } else {
-          audioPlayerRef.current.pause();
+          // ClockInterval floors appSeconds to whole seconds, which is fine for choosing the
+          // active clip but too coarse for audio sync (up to 1s of error, which triggered
+          // re-seek loops). Use the precise, unfloored clock position for the offset.
+          const preciseAppSeconds =
+            isRunning && startStopTimestamp
+              ? appSecondsAtStartStop + (Date.now() - Date.parse(startStopTimestamp)) / 1000
+              : appSeconds;
+          const offset = Math.max(0, preciseAppSeconds - timing.startSeconds);
+          const playOffset = offset < file.duration ? offset : -1;
+          nextStates.set(channel, { srcUrl, playOffset });
+          found = true;
+          break;
         }
-      } catch (e) {
-        // eat play errors. They are all bogus
       }
-    } else {
-      audioPlayerRef.current.pause();
+
+      if (!found) {
+        nextStates.set(channel, { srcUrl: "", playOffset: -1 });
+      }
     }
-  }, [srcUrl, audioPlayerRef, isRunning, activeAudioFile.playOffset, paneStateData.ready]);
+
+    setChannelAudioStates(nextStates);
+  }, [
+    channelTimingMap,
+    appSeconds,
+    paneStateData.isMuted,
+    paneStateData.sgChannels,
+    isRunning,
+    appSecondsAtStartStop,
+    startStopTimestamp,
+  ]);
+
+  // Drive play/pause for every channel's audio element whenever state changes.
+  useEffect(() => {
+    for (const [channel, state] of channelAudioStates) {
+      const el = channelAudioRefs.current.get(channel);
+      if (!el) continue;
+
+      if (state.srcUrl === "" || state.playOffset === -1) {
+        el.pause();
+        continue;
+      }
+
+      // Swap src only when the URL changes to avoid unnecessary reloads
+      const srcChanged = el.src !== state.srcUrl && !el.src.endsWith(state.srcUrl);
+      if (srcChanged) {
+        el.src = state.srcUrl;
+        el.currentTime = state.playOffset;
+      } else if (
+        // Only correct drift once the clip is actually playable. Seeking while a fresh
+        // (uncached) clip is still buffering restarts the load, so currentTime never catches
+        // up and we'd re-seek every tick — audible as stuttering on recent utterances.
+        !el.seeking &&
+        el.readyState >= el.HAVE_FUTURE_DATA &&
+        Math.abs(el.currentTime - state.playOffset) > 2
+      ) {
+        el.currentTime = state.playOffset;
+      }
+
+      if (isRunning) {
+        // play() rejects asynchronously (e.g. interrupted by a src change); those are benign
+        if (el.paused) el.play().catch(() => {});
+      } else {
+        el.pause();
+      }
+    }
+
+    // Pause any element whose channel is no longer in the active state map
+    // (e.g. channel was deselected between renders)
+    for (const [channel, el] of channelAudioRefs.current) {
+      if (!channelAudioStates.has(channel)) {
+        el.pause();
+      }
+    }
+  }, [channelAudioStates, isRunning]);
 
   // Derive filtered utterances from utterances and filter criteria
   const filteredUtterances = useMemo((): DisplayUtterance[] => {
@@ -559,7 +596,7 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
         setPaneStateDataValue({
           paneInstanceId,
           paneStateProperty: "showHelp",
-          paneStateValue: !hasAudioFiles,
+          paneStateValue: talkybotMetadata.success && !hasAudioFiles,
         })
       );
     }
@@ -572,12 +609,12 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
     return channels;
   }, [channelTimingMap]);
 
-  // Estimate a consistent label width from the longest channel name, capped at 100px
+  // Estimate a consistent label width from the longest channel name, capped at 115px
   const channelLabelWidth = useMemo(() => {
     if (!sortedChannels.length) return 60;
     const longest = Math.max(...sortedChannels.map((ch) => ch.length));
     // ~8px per uppercase char at 0.9em, plus ~8px horizontal padding
-    return Math.min(100, longest * 8 + 8);
+    return Math.min(115, longest * 8 + 8);
   }, [sortedChannels]);
 
   function displayUtterance(utterance: DisplayUtterance, idx: number) {
@@ -650,6 +687,7 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
   return (
     <div className={styles.main}>
       <ClockInterval setAppSeconds={setLocalAppSeconds} />
+      <TalkybotConnectionNotice />
       <div className={displayFilterStyle}>
         <div className={styles.inputBoxContainer}>
           <input
@@ -680,52 +718,31 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
         </div>
       </div>
       <div className={styles.player}>
-        <audio
-          controls={true}
-          autoPlay={false}
-          ref={audioPlayerRef}
-          src={srcUrl}
-          muted={paneStateData.isMuted}
-          onCanPlay={() => {
-            if (!paneStateData.ready) {
-              dispatch(
-                setPaneStateDataValue({
-                  paneInstanceId,
-                  paneStateProperty: "ready",
-                  paneStateValue: true,
-                })
-              );
-            }
-          }}
-          onEnded={() => {
-            // ready up because we don't want a missing audio to hold up the playhead
-            setSrcUrl("");
-            dispatch(
-              setPaneStateDataValue({
-                paneInstanceId,
-                paneStateProperty: "ready",
-                paneStateValue: true,
-              })
-            );
-          }}
-          onWaiting={() => {
-            if (paneStateData.ready && srcUrl !== "") {
-              dispatch(
-                setPaneStateDataValue({
-                  paneInstanceId,
-                  paneStateProperty: "ready",
-                  paneStateValue: false,
-                })
-              );
-            }
-          }}
-        />
+        {(paneStateData.sgChannels || []).map((channel) => (
+          <audio
+            key={channel}
+            autoPlay={false}
+            muted={paneStateData.isMuted}
+            // Send the shared auth cookie on cross-origin Talkybot audio requests so
+            // per-user restricted audio is served (works with Talkybot CORS allow-credentials).
+            crossOrigin="use-credentials"
+            ref={(el) => {
+              if (el) {
+                channelAudioRefs.current.set(channel, el);
+              } else {
+                channelAudioRefs.current.delete(channel);
+              }
+            }}
+          />
+        ))}
       </div>
       <div className={styles.utterancesContainer}>
         <div>{filteredUtterances.map((utterance, idx) => displayUtterance(utterance, idx))}</div>
       </div>
       <HelpOverlay
-        isModalOpen={paneStateData.showHelp}
+        isModalOpen={
+          paneStateData.showHelp && talkybotMetadata?.success !== false && !connectionError
+        }
         closeHandler={() => {
           dispatch(
             setPaneStateDataValue({

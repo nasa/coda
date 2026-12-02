@@ -1,3 +1,4 @@
+import { selectPlaybackVideos } from "store/videos";
 import styles from "./about-overlay.module.css";
 import StatusArea from "./status";
 import { faEnvelope, faTriangleExclamation } from "@fortawesome/free-solid-svg-icons";
@@ -28,7 +29,7 @@ const AboutOverlay = ({
   const source = useAppSelector((state) => state.framework.source, refEqual);
   const clockDate = usePlayheadDate();
   const sequences: SequencesState = useAppSelector((state) => state.sequences, deepEqual);
-  const videos: VideosState = useAppSelector((state) => state.videos, deepEqual);
+  const videos: VideosState = useAppSelector(selectPlaybackVideos, deepEqual);
   const photos: PhotosState = useAppSelector((state) => state.photos, deepEqual);
   const gps: GPSState = useAppSelector((state) => state.gps, deepEqual);
   const ephemera: EphemeraState = useAppSelector((state) => state.ephemera, deepEqual);

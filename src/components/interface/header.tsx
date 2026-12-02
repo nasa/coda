@@ -27,6 +27,7 @@ import { generateShareURL } from "utils/share-state";
 import { isSameDate } from "utils/date";
 import { useAppDispatch } from "utils/useAppDispatch";
 import { startClock, stopClock, setAppSeconds } from "store/clock";
+import { restrictedVideoPreferenceKey, setShowRestrictedVideo } from "store/videos";
 import ClockInterval from "components/framework/ClockInterval";
 
 const LoaderHelpMenu: FunctionComponent<{
@@ -310,28 +311,35 @@ export const SocketStatus: FunctionComponent<{ socketStatus: ClientSocketStatus 
   );
 };
 
-export const RestrictedAccessIndicator: FunctionComponent = () => {
-  const restrictedVideoOverrideActive = useAppSelector(
-    (state) => state.user.restrictedVideoOverrideActive,
-    refEqual
-  );
-  const user = useAppSelector((state) => state.user.user, refEqual);
-  const source = useAppSelector((state) => state.framework.source, refEqual);
-  const playheadDate = usePlayheadDate();
+const RestrictedVideoSwitch: FunctionComponent = () => {
+  const dispatch = useAppDispatch();
+  const available = useAppSelector((state) => state.videos.restrictedManifest !== null, refEqual);
+  const enabled = useAppSelector((state) => state.videos.showRestrictedVideo, refEqual);
+  if (!available) return null;
 
-  if (!restrictedVideoOverrideActive) return null;
-
-  const displayName = user?.display_name || user?.auid || "User";
-  const dateLabel = playheadDate.split("T")[0];
+  const toggle = () => {
+    dispatch(setShowRestrictedVideo(!enabled));
+    try {
+      sessionStorage.setItem(restrictedVideoPreferenceKey, String(!enabled));
+    } catch {
+      // Keep the in-memory preference when browser storage is unavailable.
+    }
+  };
 
   return (
-    <div
+    <button
+      type="button"
+      role="switch"
+      aria-label="Show restricted video"
+      aria-checked={enabled}
       className={styles.restrictedAccess}
       data-tooltip-id="app-tooltip"
-      data-tooltip-content={`${displayName} has been granted access to restricted material on ${source} / ${dateLabel}`}
+      data-tooltip-content={enabled ? "Hide restricted video" : "Show restricted video"}
+      onClick={toggle}
     >
-      <FontAwesomeIcon className={styles.restrictedAccessIcon} icon={faShieldHalved} />
-    </div>
+      <FontAwesomeIcon icon={faShieldHalved} />
+      <span className={styles.sliderTrack} aria-hidden="true" />
+    </button>
   );
 };
 
@@ -380,7 +388,7 @@ const Header: FunctionComponent<{
       </div>
       <div className={styles.right}>
         <div>
-          <RestrictedAccessIndicator />
+          <RestrictedVideoSwitch />
         </div>
         <div>
           <SocketStatus socketStatus={socketStatus} />
