@@ -150,6 +150,35 @@ describe("getCommOverrides", () => {
     );
   });
 
+  it("masks profanity in legacy transcript overrides", async () => {
+    getApplicableMediaOverridesMock.mockImplementation(async ({ type }) =>
+      type === "transcript"
+        ? [
+            {
+              id: 1,
+              date: "2026-08-25",
+              source: "TEST_EVENTS",
+              type: "transcript",
+              matchMode: "daily",
+              url: "https://example.test",
+              accessGrantId: null,
+            },
+          ]
+        : []
+    );
+    fetchWithTimeoutMock.mockImplementation(
+      async (url) =>
+        ({
+          json: async () =>
+            String(url).endsWith("SG1.json") ? [[0, "crew", "SH1T!  Copy, class."]] : [],
+        }) as Response
+    );
+
+    const response = await getCommOverrides({ source: "TEST_EVENTS", dateWanted: "2026-08-25" });
+
+    expect(response.data).toMatchObject([{ text: "****!  Copy, class.", override: true }]);
+  });
+
   it("does not query overrides for ISS", async () => {
     const response = await getCommOverrides({ source: "ISS", dateWanted: "2026-08-25" });
 

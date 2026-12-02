@@ -135,6 +135,28 @@ describe("talkybot", () => {
       expect(converted.textOriginalLanguage).toBe("привет");
     });
 
+    it("should mask English profanity in both displayed transcripts", () => {
+      const converted = toTbAudioFileConverted(
+        buildNativeAudioFile({
+          transcription: {
+            uuid: "t1",
+            requested: "2025-01-15T10:00:00Z",
+            received: "2025-01-15T10:00:05Z",
+            updated: "2025-01-15T10:00:05Z",
+            language: "fr",
+            aligned: true,
+            diarized: false,
+            translated: true,
+            segments: [{ type: "segment", start: 0, end: 1, text: "SH1T!  Copy, class." }],
+            nativeLanguageSegments: [{ type: "segment", start: 0, end: 1, text: "Ah, shit!" }],
+            text: "SH1T!  Copy, class.",
+          },
+        })
+      );
+      expect(converted.text).toBe("****!  Copy, class.");
+      expect(converted.textOriginalLanguage).toBe("Ah, ****!");
+    });
+
     it("should carry over channel slug, groups, and sim flag", () => {
       const converted = toTbAudioFileConverted(
         buildNativeAudioFile({
