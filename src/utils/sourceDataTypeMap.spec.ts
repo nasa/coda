@@ -108,12 +108,12 @@ describe("sourceDataTypeMap", () => {
   });
 
   describe("getSourcesForTalkybotGroup", () => {
-    it("should route real (non-sim) ISS traffic to ISS only", () => {
-      expect(getSourcesForTalkybotGroup("iss", false)).toEqual(["ISS"]);
+    it("should route real ISS traffic to ISS and Test Events", () => {
+      expect(getSourcesForTalkybotGroup("iss", false)).toEqual(["ISS", "TEST_EVENTS"]);
     });
 
-    it("should drop simulated ISS traffic entirely", () => {
-      expect(getSourcesForTalkybotGroup("iss", true)).toEqual([]);
+    it("should route simulated ISS traffic to Test Events", () => {
+      expect(getSourcesForTalkybotGroup("iss", true)).toEqual(["TEST_EVENTS"]);
     });
 
     it("should route the 'test' group to the miscellaneous bucket regardless of sim", () => {
