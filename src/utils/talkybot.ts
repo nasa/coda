@@ -112,7 +112,7 @@ export const toTbAudioFileConverted = (af: TbAudioFileNative): TbAudioFileConver
  * Keep only the audio files that route to the given CODA source. A file is included
  * if any of its channel groups resolves (together with the channel's sim flag) to a
  * set of sources containing `source`. Files with no group info are included
- * (backward compatible).
+ * (backward compatible). Notably sim-ISS resolves to no sources and is dropped.
  * See getSourcesForTalkybotGroup in utils/sourceDataTypeMap.ts.
  */
 export const filterAudioFilesForSource = (

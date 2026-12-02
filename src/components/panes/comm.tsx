@@ -90,6 +90,33 @@ export const CommControls: FunctionComponent<{
     return channels;
   }, [channelTimingMap]);
 
+  // Auto-select any newly available channel that the user has not explicitly
+  // unselected. This keeps every channel selected by default — including
+  // channels that first appear after a date change — while preserving the
+  // user's intentional opt-outs.
+  useEffect(() => {
+    if (availableChannels.length === 0) return;
+    const unselected = paneStateData.unselectedSgChannels || [];
+    const toAdd = availableChannels.filter(
+      (c) => !paneStateData.sgChannels.includes(c) && !unselected.includes(c)
+    );
+    if (toAdd.length > 0) {
+      dispatch(
+        setPaneStateDataValue({
+          paneInstanceId,
+          paneStateProperty: "sgChannels",
+          paneStateValue: [...paneStateData.sgChannels, ...toAdd],
+        })
+      );
+    }
+  }, [
+    availableChannels,
+    paneStateData.sgChannels,
+    paneStateData.unselectedSgChannels,
+    dispatch,
+    paneInstanceId,
+  ]);
+
   // Close dropdown when clicking outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -151,9 +178,7 @@ export const CommControls: FunctionComponent<{
     filterButtonSelected = styles.buttonSelected;
   }
 
-  const selectedCount = availableChannels.filter((ch) =>
-    paneStateData.sgChannels?.includes(ch)
-  ).length;
+  const selectedCount = paneStateData.sgChannels?.length || 0;
   const totalCount = availableChannels.length;
 
   const controlsLeft = () => {
@@ -171,7 +196,7 @@ export const CommControls: FunctionComponent<{
             {selectedCount === totalCount
               ? "Channels"
               : selectedCount === 0
-                ? "Select channels"
+                ? "No Channels"
                 : `${selectedCount} Channel${selectedCount > 1 ? "s" : ""}`}
           </span>
         </button>
@@ -312,7 +337,6 @@ type DisplayUtterance = {
 };
 
 const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceId }) => {
-  const isTestEvent = useAppSelector((state) => state.framework.source === "TEST_EVENTS", refEqual);
   const audioFiles = useAppSelector((state) => state.talkybot.audioFiles, deepEqual);
   const talkybotMetadata = useAppSelector((state) => state.talkybot.metadata, deepEqual);
   const connectionError = useAppSelector((state) => state.talkybot.connectionError, refEqual);
@@ -324,17 +348,22 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
     deepEqual
   );
 
+  // Derive available channels here (not only in CommControls) so that the
+  // auto-select effect below always runs, even when the header controls are
+  // in collapsed mode and CommControls is not mounted.
   const availableChannels = useMemo(() => {
     const channels = Array.from(channelTimingMap.keys());
     channels.sort();
     return channels;
   }, [channelTimingMap]);
 
-  // Test Events operators pick their loops. Other sources auto-select new channels
-  // even when the pane header is collapsed and its controls are unmounted.
+  // Auto-select any newly available channel the user hasn't explicitly
+  // unselected. Must live in CommPane (not only CommControls) because the
+  // header controls may be collapsed (not mounted) on narrow panels loaded via
+  // a share link — the race condition that caused utterances to stay hidden.
   const dispatch = useAppDispatch();
   useEffect(() => {
-    if (isTestEvent || availableChannels.length === 0) return;
+    if (availableChannels.length === 0) return;
     const unselected = paneStateData.unselectedSgChannels || [];
     const toAdd = availableChannels.filter(
       (c) => !paneStateData.sgChannels.includes(c) && !unselected.includes(c)
@@ -349,7 +378,6 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
       );
     }
   }, [
-    isTestEvent,
     availableChannels,
     paneStateData.sgChannels,
     paneStateData.unselectedSgChannels,
@@ -574,13 +602,20 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
     }
   }, [talkybotMetadata, hasAudioFiles, dispatch, paneInstanceId]);
 
+  // Get sorted channels for consistent color mapping
+  const sortedChannels = useMemo(() => {
+    const channels = Array.from(channelTimingMap.keys());
+    channels.sort();
+    return channels;
+  }, [channelTimingMap]);
+
   // Estimate a consistent label width from the longest channel name, capped at 115px
   const channelLabelWidth = useMemo(() => {
-    if (!availableChannels.length) return 60;
-    const longest = Math.max(...availableChannels.map((ch) => ch.length));
+    if (!sortedChannels.length) return 60;
+    const longest = Math.max(...sortedChannels.map((ch) => ch.length));
     // ~8px per uppercase char at 0.9em, plus ~8px horizontal padding
     return Math.min(115, longest * 8 + 8);
-  }, [availableChannels]);
+  }, [sortedChannels]);
 
   function displayUtterance(utterance: DisplayUtterance, idx: number) {
     let uttClass = "";
@@ -610,7 +645,7 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
     );
 
     // Get color based on channel's position in sorted list
-    const channelIndex = availableChannels.indexOf(utterance.channel);
+    const channelIndex = sortedChannels.indexOf(utterance.channel);
     const channelColor = channelColors[channelIndex % channelColors.length];
 
     return (
@@ -702,9 +737,6 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
         ))}
       </div>
       <div className={styles.utterancesContainer}>
-        {isTestEvent && hasAudioFiles && utterances.length === 0 && (
-          <p>Choose channels in the Comm pane controls to see transcripts and hear audio.</p>
-        )}
         <div>{filteredUtterances.map((utterance, idx) => displayUtterance(utterance, idx))}</div>
       </div>
       <HelpOverlay
@@ -764,7 +796,7 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
             <h4>Controls</h4>
             <ul>
               <li>
-                <strong>Channels:</strong> Choose the loops to display and play
+                <strong>Channels:</strong> Select S/G channels via dropdown
               </li>
               <li>
                 <strong>Filter:</strong> Search for specific text in transcripts

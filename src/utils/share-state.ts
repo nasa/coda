@@ -248,7 +248,7 @@ export function getStateStringforGPSLocation(state: GpsTrackPaneStateData): stri
 /**
  * @returns {string}
  * Chars 0,1 digits: pane type
- * Channel selection uses the source's default.
+ * No channel info - all channels selected by default
  */
 export function getStateStringForComm(_state: CommPaneStateData): string {
   const paneTypeString = "0" + paneTypeShortVal.talkybot;
@@ -417,6 +417,8 @@ export function interpretFrameQueryParam(frameString: string): PaneState | undef
       };
       return gpsLocationReturnVal;
     case paneTypeShortVal.talkybot:
+      /* Channel info ignored - all channels selected by default
+       */
       const commReturnVal: PaneState = {
         paneType: "comm",
         paneStateData: {
