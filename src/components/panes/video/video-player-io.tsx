@@ -1,3 +1,4 @@
+import { selectPlaybackVideos } from "store/videos";
 import isNil from "lodash/isNil";
 import { FunctionComponent, useCallback, useEffect, useRef, useState } from "react";
 import { isAutoplayError } from "utils/video";
@@ -46,7 +47,7 @@ const shouldMuteVideo = (
 export const VideoIOPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceId }) => {
   const dispatch = useAppDispatch();
 
-  const videos = useAppSelector((state) => state.videos, deepEqual);
+  const videos = useAppSelector(selectPlaybackVideos, deepEqual);
   const playheadDate = usePlayheadDate();
   const isRunning = useAppSelector((state) => state.clock.isRunning, refEqual);
   const paneStateData = useAppSelector(

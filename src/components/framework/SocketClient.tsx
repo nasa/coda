@@ -12,8 +12,8 @@ import { setGraphsManifest } from "store/graphs";
 import { addPhotos, buildPhotoCollections, setCollectionFilters } from "store/photos";
 import { addSequences } from "store/sequences";
 import { setPcdAudioData, clearPcdAudioData } from "store/pcdAudio";
-import { setLiveVideoEnabled, setRestrictedVideoOverrideActive } from "store/user";
-import { addVideos, setMtxPlayback } from "store/videos";
+import { setLiveVideoEnabled } from "store/user";
+import { addVideos, setMtxPlayback, setRestrictedManifest } from "store/videos";
 import { useAppDispatch } from "utils/useAppDispatch";
 import { refEqual, useAppSelector } from "utils/useAppSelector";
 import { isDataTypeValidForSource } from "utils/sourceDataTypeMap";
@@ -32,16 +32,6 @@ const SocketClient: FunctionComponent<{
   const socket = useRef<Socket<ServerToClientEvents, ClientToServerEvents>>(null);
 
   const [user, setUser] = useState<EmssUser | undefined>(undefined);
-
-  // Track the latest source/playheadDate outside of the socket effect's closure so
-  // in-flight restricted-video fetches can detect when the user has since navigated
-  // away from the source/date they were requested for and discard stale responses.
-  const sourceRef = useRef(source);
-  const playheadDateRef = useRef(playheadDate);
-  useEffect(() => {
-    sourceRef.current = source;
-    playheadDateRef.current = playheadDate;
-  }, [source, playheadDate]);
 
   // Ensure the user is logged in and get the user data
   useEffect(() => {
@@ -63,6 +53,7 @@ const SocketClient: FunctionComponent<{
   useEffect(() => {
     if (!user || !source || !playheadDate) return;
 
+    let restrictedRequest = 0;
     const socketUrl = window.location.origin;
 
     const timerId = setTimeout(() => {
@@ -194,28 +185,9 @@ const SocketClient: FunctionComponent<{
         } else if (dataUpdate.type === "videos") {
           const dataResponse = response as FetchResponse<VideoFile[]>;
           dispatch(addVideos(dataResponse));
-          // Reset restricted status when public data arrives, then check for restricted override
-          dispatch(setRestrictedVideoOverrideActive(false));
-          // After applying public videos, request any restricted-override variant the
-          // logged-in user may be entitled to. If returned, it replaces the videos store.
-          // Capture the source/date this request was made for so a stale response that
-          // resolves after the user has since switched source/date is discarded instead
-          // of clobbering the videos store.
-          const requestedSource = source;
-          const requestedPlayheadDate = playheadDate;
-          void fetchAndApplyRestrictedVideos({
-            source: requestedSource,
-            dateWanted: requestedPlayheadDate.split("T")[0],
-            applyRestricted: (r) => {
-              if (
-                sourceRef.current !== requestedSource ||
-                playheadDateRef.current !== requestedPlayheadDate
-              ) {
-                return;
-              }
-              dispatch(addVideos(r));
-              dispatch(setRestrictedVideoOverrideActive(true));
-            },
+          const request = ++restrictedRequest;
+          void fetchRestrictedManifest(source, playheadDate.split("T")[0]).then((manifest) => {
+            if (request === restrictedRequest) dispatch(setRestrictedManifest(manifest));
           });
         } else if (dataUpdate.type === "photos") {
           const dataResponse = response as FetchResponse<PhotoFile[]>;
@@ -250,6 +222,8 @@ const SocketClient: FunctionComponent<{
     }, 0);
 
     return () => {
+      restrictedRequest++; // Ignore pending responses for the previous user, source or date.
+      dispatch(setRestrictedManifest(null));
       clearTimeout(timerId);
       if (socket.current) {
         socket.current.removeAllListeners();
@@ -265,40 +239,25 @@ const SocketClient: FunctionComponent<{
 
 export default SocketClient;
 
-/**
- * Fetch the restricted video override (if any) for the current user and overlay it
- * on top of the public videos already in the store. Silently no-ops on 204
- * (no restricted override configured for this date/source) and on 401/403
- * (user not authorized).
- */
-async function fetchAndApplyRestrictedVideos({
-  source,
-  dateWanted,
-  applyRestricted,
-}: {
-  source: Source;
-  dateWanted: string;
-  applyRestricted: (response: FetchResponse<VideoFile[]>) => void;
-}): Promise<void> {
-  if (!source || !dateWanted) return;
+async function fetchRestrictedManifest(
+  source: Source,
+  dateWanted: string
+): Promise<FetchResponse<VideoFile[]> | null> {
   try {
     const url = `/api/v1/restricted/videos?source=${encodeURIComponent(source)}&dateWanted=${encodeURIComponent(dateWanted)}`;
     const res = await fetchWithAuth(url);
-    if (res.status === 204) return; // no restricted override configured
-    if (res.status === 401 || res.status === 403) return; // user not eligible
+    if (res.status === 204 || res.status === 401 || res.status === 403) return null;
     if (!res.ok) {
       ConsoleLogger.warn(`restricted videos fetch returned ${res.status}`);
-      return;
+      return null;
     }
-    const restrictedResponse = (await res.json()) as FetchResponse<VideoFile[]>;
-    if (
-      restrictedResponse?.fetchMetadata?.success &&
-      Array.isArray(restrictedResponse.data) &&
-      restrictedResponse.data.length > 0
-    ) {
-      applyRestricted(restrictedResponse);
+
+    const manifest = (await res.json()) as FetchResponse<VideoFile[]>;
+    if (manifest.fetchMetadata?.success && Array.isArray(manifest.data) && manifest.data.length) {
+      return manifest;
     }
   } catch (e) {
     ConsoleLogger.warn("restricted videos fetch error:", e);
   }
+  return null;
 }
