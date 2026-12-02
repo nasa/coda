@@ -112,7 +112,7 @@ export const toTbAudioFileConverted = (af: TbAudioFileNative): TbAudioFileConver
  * Keep only the audio files that route to the given CODA source. A file is included
  * if any of its channel groups resolves (together with the channel's sim flag) to a
  * set of sources containing `source`. Files with no group info are included
- * (backward compatible).
+ * (backward compatible). Notably sim-ISS resolves to no sources and is dropped.
  * See getSourcesForTalkybotGroup in utils/sourceDataTypeMap.ts.
  */
 export const filterAudioFilesForSource = (
@@ -123,20 +123,3 @@ export const filterAudioFilesForSource = (
     if (af.groups.length === 0) return true;
     return af.groups.some((g) => getSourcesForTalkybotGroup(g.slug, af.sim).includes(source));
   });
-
-/** Test Events default to sim channels. Other sources default to all available channels. */
-export const getTalkybotChannelsToAutoSelect = (
-  files: readonly Pick<TbAudioFileConverted, "channel" | "sim">[],
-  source: Source,
-  selected: readonly string[],
-  unselected: readonly string[] = []
-): string[] => {
-  const excluded = new Set([...selected, ...unselected]);
-  const channels = new Set<string>();
-  for (const { channel, sim } of files) {
-    if ((source !== "TEST_EVENTS" || sim) && !excluded.has(channel)) {
-      channels.add(channel);
-    }
-  }
-  return [...channels].sort();
-};

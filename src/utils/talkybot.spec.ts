@@ -1,8 +1,4 @@
-import {
-  filterAudioFilesForSource,
-  getTalkybotChannelsToAutoSelect,
-  toTbAudioFileConverted,
-} from "./talkybot";
+import { filterAudioFilesForSource, toTbAudioFileConverted } from "./talkybot";
 
 function buildNativeAudioFile(overrides: Partial<TbAudioFileNative> = {}): TbAudioFileNative {
   return {
@@ -189,41 +185,6 @@ describe("talkybot", () => {
     });
   });
 
-  describe("getTalkybotChannelsToAutoSelect", () => {
-    const files = [
-      { channel: "iss-fd-5", sim: true },
-      { channel: "mission-1", sim: false },
-      { channel: "iss-fd-5", sim: true },
-      { channel: "artemis-fd-1", sim: true },
-    ];
-
-    it("uses the Talkybot sim flag and returns each default channel once", () => {
-      expect(getTalkybotChannelsToAutoSelect(files, "TEST_EVENTS", [])).toEqual([
-        "artemis-fd-1",
-        "iss-fd-5",
-      ]);
-    });
-
-    it("only adds new sim channels while preserving existing selections and opt-outs", () => {
-      const newDateFiles = [...files, { channel: "test-fd-3", sim: true }];
-      expect(
-        getTalkybotChannelsToAutoSelect(
-          newDateFiles,
-          "TEST_EVENTS",
-          ["mission-1", "iss-fd-5"],
-          ["artemis-fd-1"]
-        )
-      ).toEqual(["test-fd-3"]);
-    });
-
-    it.each(["ISS", "ARTEMIS"] as const)("includes non-sim defaults for %s", (source) => {
-      expect(getTalkybotChannelsToAutoSelect(files, source, [], ["iss-fd-5"])).toEqual([
-        "artemis-fd-1",
-        "mission-1",
-      ]);
-    });
-  });
-
   describe("filterAudioFilesForSource", () => {
     function buildConvertedFile(
       overrides: Partial<TbAudioFileConverted> = {}
@@ -247,19 +208,16 @@ describe("talkybot", () => {
       expect(filterAudioFilesForSource([file], "ISS")).toEqual([file]);
     });
 
-    it("includes ISS mission, ISS sim, and XPL loops together in Test Events", () => {
-      const mission = buildConvertedFile({ channel: "5-sg-1" });
-      const sim = buildConvertedFile({ fileUuid: "f2", channel: "iss-fd-5", sim: true });
-      const xpl = buildConvertedFile({
-        fileUuid: "f3",
-        channel: "xpl-sim-coord-1",
-        groups: [{ id: 2, name: "Artemis", slug: "artemis" }],
-        sim: true,
-      });
-      const files = [mission, sim, xpl];
-      expect(filterAudioFilesForSource(files, "TEST_EVENTS")).toEqual(files);
-      expect(filterAudioFilesForSource(files, "ISS")).toEqual([mission]);
-      expect(filterAudioFilesForSource(files, "ARTEMIS")).toEqual([xpl]);
+    it("should drop a real ISS file when filtering for a non-ISS source", () => {
+      const file = buildConvertedFile();
+      expect(filterAudioFilesForSource([file], "TEST_EVENTS")).toEqual([]);
+    });
+
+    it("should drop simulated ISS files for every source (sim-ISS is never shown in CODA)", () => {
+      const file = buildConvertedFile({ sim: true });
+      expect(filterAudioFilesForSource([file], "ISS")).toEqual([]);
+      expect(filterAudioFilesForSource([file], "TEST_EVENTS")).toEqual([]);
+      expect(filterAudioFilesForSource([file], "ARTEMIS")).toEqual([]);
     });
 
     it("should route a miscellaneous group to both TEST_EVENTS and ARTEMIS", () => {
@@ -283,7 +241,7 @@ describe("talkybot", () => {
           { id: 3, name: "Test", slug: "test" },
         ],
       });
-      expect(filterAudioFilesForSource([file], "ARTEMIS")).toEqual([file]);
+      // "iss" alone would not route to TEST_EVENTS, but the "test" group does
       expect(filterAudioFilesForSource([file], "TEST_EVENTS")).toEqual([file]);
       expect(filterAudioFilesForSource([file], "ISS")).toEqual([file]);
     });
