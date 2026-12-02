@@ -302,11 +302,13 @@ authenticate direct Talkybot requests.
 
 #### Talkybot communications in local development
 
-The comm panel connects directly to production Talkybot using the same browser session established by CODA's shared-auth login. In offline mock mode, `MOCK_USER` does not authenticate you with Talkybot or grant access to its restricted channels.
+Under `npm run dev`, the comm panel reaches Talkybot through a same-origin Vite proxy: the browser calls `/talkybot/*` on `coda-local.fit.nasa.gov:3000`, and Vite forwards it (REST, live socket, and audio) with your session cookie to `VITE_PUBLIC_TALKYBOT_URL`. Talkybot's CORS allowlist therefore doesn't need the local origin. Vite logs the proxy target at startup. In offline mock mode, `MOCK_USER` does not authenticate you with Talkybot or grant access to its restricted channels.
+
+`AUTH_HOST` must match the auth service of the Talkybot you target. Vite warns at startup when they don't match.
 
 If communications cannot load, use **Sign in to Talkybot** in the comm panel to sign in through production LaunchPad in another tab. Returning to CODA retries the transcript requests and reconnects live updates. **Retry connection** also retries without reloading CODA. A successful request with no recordings remains an empty date, rather than a login error. Legacy CODA comm overrides still load if Talkybot is unavailable.
 
-Production Talkybot must include `https://coda-local.fit.nasa.gov:3000` in its production `TB_CORS_ALLOWED_ORIGINS` list (and `https://coda-local.fit.nasa.gov` for the Docker preview). Adding remote dev server origins alone does not cover the local port. Use the HTTPS hostname above rather than HTTP or `localhost` so the shared same-site cookie can accompany Talkybot requests.
+The Docker preview has no Vite proxy and calls Talkybot directly from `https://coda-local.fit.nasa.gov`, so that origin must be in Talkybot's CORS allowlist. Use the HTTPS hostname above rather than HTTP or `localhost` so the shared same-site cookie can accompany Talkybot requests.
 
 This command sets up a hot-reloading fullstack node server. If any changes are made to the client, they should appear automatically in the browser. If any changes are made to the server, the server should automatically restart.
 

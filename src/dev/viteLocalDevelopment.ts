@@ -3,14 +3,27 @@ import { join } from "node:path";
 import type { UserConfig } from "vite";
 import mkcert from "vite-plugin-mkcert";
 import { sharedAuthPlugin } from "./viteSharedAuth";
+import {
+  TALKYBOT_PROXY_PREFIX,
+  setupTalkybotProxyEnv,
+  talkybotProxy,
+  talkybotProxyLogger,
+} from "./viteTalkybotProxy";
 
 /** Local HTTPS and shared auth; called only when starting the Vite dev server. */
-export const localDevelopmentConfig = (rootDir: string): UserConfig => {
+export const localDevelopmentConfig = (rootDir: string, port: number): UserConfig => {
   const certDir = join(rootDir, ".local/certs");
   const keyDir = join(rootDir, ".local/private");
-  const ca = join(rootDir, ".env.local.cert.pem");
+  const caPath = join(rootDir, ".env.local.cert.pem");
+  const ca = existsSync(caPath) ? readFileSync(caPath, "utf8") : undefined;
   mkdirSync(certDir, { recursive: true });
   mkdirSync(keyDir, { recursive: true });
+
+  const authHost = process.env.AUTH_HOST || "emss-auth.fit.nasa.gov";
+  // Route the browser's Talkybot traffic through a same-origin Vite proxy (see viteTalkybotProxy).
+  const talkybotUpstream = setupTalkybotProxyEnv(
+    `https://coda-local.fit.nasa.gov${port === 443 ? "" : `:${port}`}`
+  );
 
   return {
     plugins: [
@@ -23,13 +36,17 @@ export const localDevelopmentConfig = (rootDir: string): UserConfig => {
       }),
       process.env.MOCK_USER !== "true" &&
         sharedAuthPlugin({
-          authOrigin: `https://${process.env.AUTH_HOST || "emss-auth.fit.nasa.gov"}`,
-          ca: existsSync(ca) ? readFileSync(ca, "utf8") : undefined,
+          authOrigin: `https://${authHost}`,
+          ca,
         }),
+      talkybotUpstream ? talkybotProxyLogger(talkybotUpstream, authHost) : null,
     ],
     server: {
       allowedHosts: ["coda-local.fit.nasa.gov"],
       strictPort: true,
+      proxy: talkybotUpstream
+        ? { [TALKYBOT_PROXY_PREFIX]: talkybotProxy(talkybotUpstream, ca) }
+        : undefined,
     },
   };
 };

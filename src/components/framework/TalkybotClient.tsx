@@ -88,9 +88,12 @@ const TalkybotClient: FunctionComponent = () => {
     // setTimeout(0) for the same StrictMode mount→unmount→remount reason as SocketClient.
     const timerId = setTimeout(() => {
       if (!socket.current) {
-        socket.current = io(baseUrl, {
+        // io() treats a URL path as a namespace, so carry any base path prefix (e.g. the
+        // local Vite `/talkybot` proxy) in the socket path instead.
+        const { origin, pathname } = new URL(baseUrl);
+        socket.current = io(origin, {
           transports: ["websocket"],
-          path: "/api/v1/socketio",
+          path: `${pathname.replace(/\/+$/, "")}/api/v1/socketio`,
           withCredentials: true,
         });
       }

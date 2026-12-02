@@ -102,6 +102,6 @@ export const config: UserConfig = {
 // https://vitejs.dev/config/
 export default defineConfig(({ command, mode, isPreview }) =>
   command === "serve" && mode !== "test" && !isPreview
-    ? mergeConfig(config, localDevelopmentConfig(__dirname))
+    ? mergeConfig(config, localDevelopmentConfig(__dirname, config.server?.port ?? 3000))
     : config
 );
