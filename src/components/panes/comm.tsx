@@ -17,7 +17,7 @@ import { usePlayheadDate } from "store/hooks";
 import { MuteButton } from "components/panes/video/video-controls";
 import { setAppSeconds } from "store/clock";
 import { dateFromAppSeconds } from "utils/formatting";
-import { getTalkybotAudioUrl } from "utils/talkybot";
+import { getTalkybotAudioUrl, getTalkybotChannelsToAutoSelect } from "utils/talkybot";
 import ClockInterval from "components/framework/ClockInterval";
 import TalkybotConnectionNotice from "./talkybotConnectionNotice";
 
@@ -312,7 +312,8 @@ type DisplayUtterance = {
 };
 
 const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceId }) => {
-  const isTestEvent = useAppSelector((state) => state.framework.source === "TEST_EVENTS", refEqual);
+  const source = useAppSelector((state) => state.framework.source, refEqual);
+  const isTestEvent = source === "TEST_EVENTS";
   const audioFiles = useAppSelector((state) => state.talkybot.audioFiles, deepEqual);
   const talkybotMetadata = useAppSelector((state) => state.talkybot.metadata, deepEqual);
   const connectionError = useAppSelector((state) => state.talkybot.connectionError, refEqual);
@@ -330,14 +331,14 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
     return channels;
   }, [channelTimingMap]);
 
-  // Test Events operators pick their loops. Other sources auto-select new channels
-  // even when the pane header is collapsed and its controls are unmounted.
+  // Apply defaults even when the pane header is collapsed and its controls are unmounted.
   const dispatch = useAppDispatch();
   useEffect(() => {
-    if (isTestEvent || availableChannels.length === 0) return;
-    const unselected = paneStateData.unselectedSgChannels || [];
-    const toAdd = availableChannels.filter(
-      (c) => !paneStateData.sgChannels.includes(c) && !unselected.includes(c)
+    const toAdd = getTalkybotChannelsToAutoSelect(
+      audioFiles,
+      source,
+      paneStateData.sgChannels,
+      paneStateData.unselectedSgChannels
     );
     if (toAdd.length > 0) {
       dispatch(
@@ -349,8 +350,8 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
       );
     }
   }, [
-    isTestEvent,
-    availableChannels,
+    audioFiles,
+    source,
     paneStateData.sgChannels,
     paneStateData.unselectedSgChannels,
     dispatch,

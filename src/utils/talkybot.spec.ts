@@ -1,4 +1,8 @@
-import { filterAudioFilesForSource, toTbAudioFileConverted } from "./talkybot";
+import {
+  filterAudioFilesForSource,
+  getTalkybotChannelsToAutoSelect,
+  toTbAudioFileConverted,
+} from "./talkybot";
 
 function buildNativeAudioFile(overrides: Partial<TbAudioFileNative> = {}): TbAudioFileNative {
   return {
@@ -182,6 +186,41 @@ describe("talkybot", () => {
       );
       expect(converted.groups).toEqual([]);
       expect(converted.sim).toBe(false);
+    });
+  });
+
+  describe("getTalkybotChannelsToAutoSelect", () => {
+    const files = [
+      { channel: "iss-fd-5", sim: true },
+      { channel: "mission-1", sim: false },
+      { channel: "iss-fd-5", sim: true },
+      { channel: "artemis-fd-1", sim: true },
+    ];
+
+    it("uses the Talkybot sim flag and returns each default channel once", () => {
+      expect(getTalkybotChannelsToAutoSelect(files, "TEST_EVENTS", [])).toEqual([
+        "artemis-fd-1",
+        "iss-fd-5",
+      ]);
+    });
+
+    it("only adds new sim channels while preserving existing selections and opt-outs", () => {
+      const newDateFiles = [...files, { channel: "test-fd-3", sim: true }];
+      expect(
+        getTalkybotChannelsToAutoSelect(
+          newDateFiles,
+          "TEST_EVENTS",
+          ["mission-1", "iss-fd-5"],
+          ["artemis-fd-1"]
+        )
+      ).toEqual(["test-fd-3"]);
+    });
+
+    it.each(["ISS", "ARTEMIS"] as const)("includes non-sim defaults for %s", (source) => {
+      expect(getTalkybotChannelsToAutoSelect(files, source, [], ["iss-fd-5"])).toEqual([
+        "artemis-fd-1",
+        "mission-1",
+      ]);
     });
   });
 

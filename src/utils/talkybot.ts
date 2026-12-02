@@ -123,3 +123,20 @@ export const filterAudioFilesForSource = (
     if (af.groups.length === 0) return true;
     return af.groups.some((g) => getSourcesForTalkybotGroup(g.slug, af.sim).includes(source));
   });
+
+/** Test Events default to sim channels. Other sources default to all available channels. */
+export const getTalkybotChannelsToAutoSelect = (
+  files: readonly Pick<TbAudioFileConverted, "channel" | "sim">[],
+  source: Source,
+  selected: readonly string[],
+  unselected: readonly string[] = []
+): string[] => {
+  const excluded = new Set([...selected, ...unselected]);
+  const channels = new Set<string>();
+  for (const { channel, sim } of files) {
+    if ((source !== "TEST_EVENTS" || sim) && !excluded.has(channel)) {
+      channels.add(channel);
+    }
+  }
+  return [...channels].sort();
+};
