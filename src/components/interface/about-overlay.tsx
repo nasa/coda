@@ -1,3 +1,4 @@
+import { selectPlaybackVideos } from "store/videos";
 import styles from "./about-overlay.module.css";
 import StatusArea from "./status";
 import { faEnvelope, faTriangleExclamation } from "@fortawesome/free-solid-svg-icons";
@@ -12,6 +13,12 @@ import {
 } from "utils/sourceDataTypeMap";
 import { usePlayheadDate } from "store/hooks";
 
+const helpVideoUrl =
+  import.meta.env.VITE_PUBLIC_HELP_VIDEO_URL ??
+  (import.meta.env.VITE_PUBLIC_OFFLINE_MODE === "true"
+    ? ""
+    : "https://emss-labs.fit.nasa.gov/public/coda-video/coda-help-video.mp4");
+
 const AboutOverlay = ({
   modalIsOpen,
   setModalIsOpen,
@@ -22,7 +29,7 @@ const AboutOverlay = ({
   const source = useAppSelector((state) => state.framework.source, refEqual);
   const clockDate = usePlayheadDate();
   const sequences: SequencesState = useAppSelector((state) => state.sequences, deepEqual);
-  const videos: VideosState = useAppSelector((state) => state.videos, deepEqual);
+  const videos: VideosState = useAppSelector(selectPlaybackVideos, deepEqual);
   const photos: PhotosState = useAppSelector((state) => state.photos, deepEqual);
   const gps: GPSState = useAppSelector((state) => state.gps, deepEqual);
   const ephemera: EphemeraState = useAppSelector((state) => state.ephemera, deepEqual);
@@ -276,14 +283,16 @@ const AboutOverlay = ({
                   src="/images/help_callout_background.png"
                   alt="Using CODA callout"
                 />
-                <video
-                  className={styles.helpCalloutVideo}
-                  src="https://emss-labs.fit.nasa.gov/public/coda-video/coda-help-video.mp4"
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                />
+                {helpVideoUrl && (
+                  <video
+                    className={styles.helpCalloutVideo}
+                    src={helpVideoUrl}
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                  />
+                )}
               </div>
             </div>
           </div>

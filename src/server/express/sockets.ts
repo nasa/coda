@@ -6,7 +6,7 @@ import { dataFetchConfigs, getSourceDateDataType, ALL_DATES_KEY } from "./dataRe
 import { isDataTypeValidForSourceAndDate } from "utils/sourceDataTypeMap";
 import type { DefaultEventsMap, Socket } from "socket.io";
 import { ConsoleLogger } from "../../utils/logging/consoleLogger";
-import { getTalkybotS2sSocketTrackerData } from "./talkybotS2sSocket";
+import { findRestrictedAccessesForUser } from "./routes/db/accessGrants";
 
 export const INSPECTOR_ROOM = "inspectorRoom";
 
@@ -56,17 +56,6 @@ export const emitFetchInspectorUpdate = (): void => {
   const room = io.sockets?.adapter?.rooms?.get(INSPECTOR_ROOM);
   if (!room || room.size === 0) return;
   io.to(INSPECTOR_ROOM).emit("fetchInspectorUpdate", buildFetchInspectorUpdate());
-};
-
-// Emit TalkybotS2sSocket inspector update to all clients in the inspector room
-export const emitTalkybotS2sSocketInspectorUpdate = (): void => {
-  const io = getSocketIO();
-  const room = io.sockets?.adapter?.rooms?.get(INSPECTOR_ROOM);
-  if (!room || room.size === 0) return;
-  io.to(INSPECTOR_ROOM).emit("talkybotS2sSocketInspectorUpdate", {
-    status: getTalkybotS2sSocketTrackerData(),
-    updatedAt: new Date().toISOString(),
-  });
 };
 
 // Build visitor inspector update payload for the admin monitoring page
@@ -137,7 +126,27 @@ export const setupSocketIO = (): void => {
             return item.socketId === visitorData.socketId;
           });
           // Initialize liveVideoEnabled to true for new visitors
-          visitorsData.push({ ...visitorData, liveVideoEnabled: true });
+          visitorsData.push({ ...visitorData, liveVideoEnabled: true, restrictedAccesses: [] });
+
+          // Compute restricted-override eligibility (auid-gated MediaOverride rows for this source+date)
+          // and update the visitor record + emit fresh inspector update once available.
+          findRestrictedAccessesForUser(
+            visitorData.user,
+            visitorData.source,
+            visitorData.dateViewing
+          )
+            .then((accesses) => {
+              const tracked = find(visitorsData, { socketId: visitorData.socketId });
+              if (tracked) {
+                tracked.restrictedAccesses = accesses;
+                if (accesses.length > 0) {
+                  emitVisitorInspectorUpdate();
+                }
+              }
+            })
+            .catch((err) => {
+              ConsoleLogger.warn("findRestrictedAccessesForUser failed:", err);
+            });
 
           // update the server data refresh timeouts object to possibly add this source/day if this is the first visitor currently viewing it
           updateServerFetchTrackers();
@@ -165,10 +174,6 @@ export const setupSocketIO = (): void => {
           socket.join(INSPECTOR_ROOM);
           // Send all inspector updates on join - each admin page listens only to what it needs
           socket.emit("fetchInspectorUpdate", buildFetchInspectorUpdate());
-          socket.emit("talkybotS2sSocketInspectorUpdate", {
-            status: getTalkybotS2sSocketTrackerData(),
-            updatedAt: new Date().toISOString(),
-          });
           socket.emit("spacetrackInspectorUpdate", {
             status: { ...globalValues.spacetrackTrackerData },
             updatedAt: new Date().toISOString(),
@@ -273,25 +278,6 @@ export const emitDataUpdateToSource = ({
   ConsoleLogger.debug(
     `Emitted ${dataUpdate.type} update to ${uniqueDates.length} rooms for source ${source}`
   );
-};
-
-/**
- * Emit an incremental data update to clients viewing a specific source and date.
- * Used for real-time updates (e.g., new audio files from talkybotS2sSocket).
- */
-export const emitIncrementalDataUpdate = ({
-  source,
-  dataDate,
-  incrementalUpdate,
-}: {
-  source: Source;
-  dataDate: string;
-  incrementalUpdate: IncrementalDataUpdate;
-}): void => {
-  ConsoleLogger.debug(
-    `Emitting incremental ${incrementalUpdate.type} update to room ${source}_${dataDate}`
-  );
-  getSocketIO().to(`${source}_${dataDate}`).emit("incrementalDataUpdate", incrementalUpdate);
 };
 
 /**

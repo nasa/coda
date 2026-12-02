@@ -13,6 +13,7 @@ import { AncillaryDataSource_dbSchema } from "./models/ancillaryData.model";
 import { VideoStartTimeOverrides_dbSchema } from "./models/VideoStartTimeOverrides.model";
 import { PhotoTimeShifts_dbSchema } from "./models/PhotoTimeShifts.model";
 import { AssetOverride_dbSchema } from "./models/AssetOverride.model";
+import { AccessGrant_dbSchema } from "./models/AccessGrant.model";
 import { Cache_dbSchema } from "./models/cache.model";
 import { Ephemeris_dbSchema } from "./models/ephemera.model";
 import { PcdAudio_dbSchema } from "./models/PcdAudio.model";
@@ -24,6 +25,7 @@ export default defineConfig({
   dbName: process.env.DB_NAME,
   host: process.env.DB_HOST,
   port: parseInt(process.env.DB_PORT ?? "5432"),
+  user: process.env.DB_USER ?? "postgres",
   driver: PostgreSqlDriver,
   password: process.env.DB_PASS,
   migrations: {
@@ -40,6 +42,7 @@ export default defineConfig({
     VideoStartTimeOverrides_dbSchema,
     PhotoTimeShifts_dbSchema,
     AssetOverride_dbSchema,
+    AccessGrant_dbSchema,
     Cache_dbSchema,
     Ephemeris_dbSchema,
     PcdAudio_dbSchema,

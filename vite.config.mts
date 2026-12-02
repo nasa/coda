@@ -1,19 +1,15 @@
 /// <reference types="vitest/config" />
 import dotenv from "dotenv";
 dotenv.config({ override: true, quiet: true });
-import { UserConfig, defineConfig } from "vite";
+import { UserConfig, defineConfig, mergeConfig } from "vite";
 import path from "path";
 import { fileURLToPath } from "url";
 import react from "@vitejs/plugin-react";
 import packageJSON from "./package.json" with { type: "json" };
+import { localDevelopmentConfig } from "./src/dev/viteLocalDevelopment";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-const ReactCompilerConfig = {
-  // You can specify a target version: '17' | '18' | '19'
-  target: "19",
-};
 
 export const config: UserConfig = {
   root: "./src",
@@ -39,12 +35,12 @@ export const config: UserConfig = {
     // neither of these proxies are hit when running under docker:dev because nginx intercepts them
     proxy: {
       "/api/v1": {
-        target: "http://localhost:3001/",
+        target: "http://127.0.0.1:3001/",
         changeOrigin: true,
         ws: true,
       },
       "/static": {
-        target: "http://localhost:3001/",
+        target: "http://127.0.0.1:3001/",
         changeOrigin: true,
       },
     },
@@ -104,4 +100,8 @@ export const config: UserConfig = {
 };
 
 // https://vitejs.dev/config/
-export default defineConfig(config);
+export default defineConfig(({ command, mode, isPreview }) =>
+  command === "serve" && mode !== "test" && !isPreview
+    ? mergeConfig(config, localDevelopmentConfig(__dirname, config.server?.port ?? 3000))
+    : config
+);

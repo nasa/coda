@@ -33,7 +33,7 @@ npm run migration:create
 npm run docker:services
 ```
 
-Development requires PostgreSQL running (via `npm run docker:services`) before starting `npm run dev`. The dev server runs at `http://coda-local.fit.nasa.gov:3000`.
+Development requires PostgreSQL running (via `npm run docker:services`) before starting `npm run dev`. `src/dev/viteLocalDevelopment.ts` uses `vite-plugin-mkcert` to generate a trusted local certificate automatically; use `https://coda-local.fit.nasa.gov:3000`. Docker preview reuses the existing certificate; run `npm run dev:cert` once before `npm run docker:preview` if Vite has not already generated it. Certificate setup runs only for local development, not builds, Vite preview, or tests. With the default `MOCK_USER=false`, `src/dev/viteSharedAuth.ts` validates the shared session with `AUTH_HOST` and forwards the trusted JWT to the API, which binds to loopback in development. Use `MOCK_USER=true` explicitly for offline development after initial certificate setup. In `npm run dev`, the comm panel reaches Talkybot through a same-origin Vite proxy (`src/dev/viteTalkybotProxy.ts`, `/talkybot/*` → `VITE_PUBLIC_TALKYBOT_URL`), so Talkybot's CORS allowlist is not involved. `AUTH_HOST` must match the target Talkybot's auth; Vite warns at startup otherwise.
 
 ## Architecture
 
@@ -69,13 +69,13 @@ External APIs (SpaceTrack, EMSS, Maestro, LaunchPad)
   → Socket.IO events → Redux store → React components
 ```
 
-REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `/user/current`, `/external/daynight/*`, `/log/from-client`.
+REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `/user/current`, `/external/daynight/*`, `/log/from-client`, `/restricted/*` (auth-gated restricted media delivery).
 
 ### Key Patterns
 
 - **TypeScript strict mode** throughout; `baseUrl: "./src"` enables `import from "components/..."` style imports.
 - **MikroORM RequestContext** wraps each HTTP request for identity-map isolation.
-- **Socket.IO** handles real-time updates: GPS, sequences, video/photo timeline, ephemeris, talkybot.
+- **Socket.IO** handles real-time updates: GPS, sequences, video/photo timeline, ephemeris. (Talkybot connects directly client-to-server, not through CODA's socket.)
 - **Redux** uses `useAppSelector` / `useAppDispatch` wrappers — ESLint enforces this; bare `useSelector`/`useDispatch` imports are forbidden.
 - **Lodash**: import specific functions only (`import sortBy from "lodash/sortBy"`), not the full package.
 - **CSS Modules** for all component styling; Stylelint enforces CSS module best practices.
@@ -92,9 +92,22 @@ REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `
 - **SpaceTrack**: TLE orbital data for ephemeris calculations
 - **EMSS Matrix**: Mission operations data
 - **Maestro**: Day/night terminator calculations
-- **Talkybot**: Server-to-server real-time communication
+- **Talkybot**: Direct client-to-server real-time communication (browser connects straight to Talkybot's Socket.IO + REST API using the shared `.fit.nasa.gov` auth cookie)
 - **LaunchPad**: NASA OAuth2 user authentication proxy
 - **Mapbox/MapLibre**: Map rendering
+
+### Authentication (shared auth)
+
+- CODA no longer runs its own oauth2-proxy + redis sidecar. Nginx delegates
+  auth via `auth_request` (`docker/nginx/root/etc/nginx/templates/route-require-auth.conf.template`) to a
+  **shared** oauth2-proxy at `${AUTH_HOST}` (LaunchPad-backed), configured
+  in `env.config.ts`. Every environment uses `emss-auth.fit.nasa.gov` to share
+  authentication with the production Talkybot client. The official nginx entrypoint renders
+  `docker/nginx/root/etc/nginx/templates/*.template` into `/etc/nginx/conf.d/`
+  at container start, substituting `AUTH_HOST` and `AUTH_COOKIE_NAME`.
+- Because the shared proxy's session cookie is scoped to `.fit.nasa.gov`, a
+  user already signed in to any other EMSS app on that domain is
+  automatically signed in here too.
 
 ### Deployment (GitLab CI)
 

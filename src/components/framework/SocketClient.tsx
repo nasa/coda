@@ -1,6 +1,7 @@
 import isEqual from "lodash/isEqual";
-import { setupFetchFns } from "packages/fetchFns";
+import { setupFetchFns, fetchWithAuth } from "packages/fetchFns";
 import { getCurrentUser } from "packages/getCurrentUser";
+import ConsoleLogger from "utils/logging/consoleLogger";
 import { Dispatch, FunctionComponent, SetStateAction, useEffect, useRef, useState } from "react";
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
@@ -10,10 +11,9 @@ import { setGPSTracks } from "store/gps";
 import { setGraphsManifest } from "store/graphs";
 import { addPhotos, buildPhotoCollections, setCollectionFilters } from "store/photos";
 import { addSequences } from "store/sequences";
-import { upsertTalkybotAudioFile, setTalkybotAudioFiles } from "store/talkybot";
 import { setPcdAudioData, clearPcdAudioData } from "store/pcdAudio";
 import { setLiveVideoEnabled } from "store/user";
-import { addVideos, setMtxPlayback } from "store/videos";
+import { addVideos, setMtxPlayback, setRestrictedManifest } from "store/videos";
 import { useAppDispatch } from "utils/useAppDispatch";
 import { refEqual, useAppSelector } from "utils/useAppSelector";
 import { isDataTypeValidForSource } from "utils/sourceDataTypeMap";
@@ -37,12 +37,11 @@ const SocketClient: FunctionComponent<{
   useEffect(() => {
     setupFetchFns();
     getCurrentUser().then((thisUser) => {
-      if (user instanceof Error) {
+      if (thisUser instanceof Error) {
         return;
       }
       setUser(thisUser as EmssUser);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only effect to fetch current user
   }, []);
 
   // Handle Socket.IO connection lifecycle.
@@ -54,6 +53,7 @@ const SocketClient: FunctionComponent<{
   useEffect(() => {
     if (!user || !source || !playheadDate) return;
 
+    let restrictedRequest = 0;
     const socketUrl = window.location.origin;
 
     const timerId = setTimeout(() => {
@@ -185,6 +185,10 @@ const SocketClient: FunctionComponent<{
         } else if (dataUpdate.type === "videos") {
           const dataResponse = response as FetchResponse<VideoFile[]>;
           dispatch(addVideos(dataResponse));
+          const request = ++restrictedRequest;
+          void fetchRestrictedManifest(source, playheadDate.split("T")[0]).then((manifest) => {
+            if (request === restrictedRequest) dispatch(setRestrictedManifest(manifest));
+          });
         } else if (dataUpdate.type === "photos") {
           const dataResponse = response as FetchResponse<PhotoFile[]>;
           dispatch(addPhotos(dataResponse));
@@ -202,23 +206,12 @@ const SocketClient: FunctionComponent<{
         } else if (dataUpdate.type === "gpstracks") {
           const dataResponse = response as FetchResponse<GPSTrack[]>;
           dispatch(setGPSTracks(dataResponse));
-        } else if (dataUpdate.type === "talkybot") {
-          const dataResponse = response as FetchResponse<TbAudioFileConverted[]>;
-          dispatch(setTalkybotAudioFiles(dataResponse));
         } else if (dataUpdate.type === "graph") {
           const dataResponse = response as FetchResponse<GraphsManifest>;
           dispatch(setGraphsManifest(dataResponse));
         } else if (dataUpdate.type === "pcdAudio") {
           const dataResponse = response as FetchResponse<PcdAudioJson | null>;
           dispatch(setPcdAudioData(dataResponse));
-        }
-      });
-
-      // Incoming incremental data updates (e.g., new audio files from talkybotS2sSocket)
-      currentSocket.on("incrementalDataUpdate", (incrementalUpdate: IncrementalDataUpdate) => {
-        if (incrementalUpdate.type === "talkybot") {
-          // Server already converts to TbAudioFileConverted before emitting
-          dispatch(upsertTalkybotAudioFile(incrementalUpdate.item as TbAudioFileConverted));
         }
       });
 
@@ -229,6 +222,8 @@ const SocketClient: FunctionComponent<{
     }, 0);
 
     return () => {
+      restrictedRequest++; // Ignore pending responses for the previous user, source or date.
+      dispatch(setRestrictedManifest(null));
       clearTimeout(timerId);
       if (socket.current) {
         socket.current.removeAllListeners();
@@ -243,3 +238,26 @@ const SocketClient: FunctionComponent<{
 };
 
 export default SocketClient;
+
+async function fetchRestrictedManifest(
+  source: Source,
+  dateWanted: string
+): Promise<FetchResponse<VideoFile[]> | null> {
+  try {
+    const url = `/api/v1/restricted/videos?source=${encodeURIComponent(source)}&dateWanted=${encodeURIComponent(dateWanted)}`;
+    const res = await fetchWithAuth(url);
+    if (res.status === 204 || res.status === 401 || res.status === 403) return null;
+    if (!res.ok) {
+      ConsoleLogger.warn(`restricted videos fetch returned ${res.status}`);
+      return null;
+    }
+
+    const manifest = (await res.json()) as FetchResponse<VideoFile[]>;
+    if (manifest.fetchMetadata?.success && Array.isArray(manifest.data) && manifest.data.length) {
+      return manifest;
+    }
+  } catch (e) {
+    ConsoleLogger.warn("restricted videos fetch error:", e);
+  }
+  return null;
+}

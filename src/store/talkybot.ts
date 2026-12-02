@@ -21,12 +21,21 @@ function withAppSeconds(file: TbAudioFileConverted): TbAudioFileConverted {
 export const initialState: TalkybotState = {
   audioFiles: [],
   metadata: null,
+  connectionError: null,
+  retryCount: 0,
 };
 
 export const talkybotSlice = createSlice({
   name: "talkybot",
   initialState,
   reducers: {
+    retryTalkybot: (state) => {
+      state.retryCount += 1;
+      state.connectionError = null;
+    },
+    setTalkybotConnectionError: (state, action: { payload: string | null }) => {
+      state.connectionError = action.payload;
+    },
     /** Set talkybot audio files in the store */
     setTalkybotAudioFiles: (state, action: { payload: FetchResponse<TbAudioFileConverted[]> }) => {
       const incomingAudioFiles = action.payload.data ?? [];
@@ -37,7 +46,7 @@ export const talkybotSlice = createSlice({
       state.audioFiles = [];
       state.metadata = null;
     },
-    /** Add or update a single audio file (upsert from talkybotS2sSocket updates) */
+    /** Add or update a single audio file (upsert from live Talkybot socket / overrides) */
     upsertTalkybotAudioFile: (state, action: { payload: TbAudioFileConverted }) => {
       const newFile = withAppSeconds(action.payload);
       // Check if audioFile record already exists (by fileUuid)
@@ -75,4 +84,6 @@ export const {
   clearTalkybotAudioFiles,
   upsertTalkybotAudioFile,
   talkybotFetchError,
+  retryTalkybot,
+  setTalkybotConnectionError,
 } = talkybotSlice.actions;

@@ -88,6 +88,11 @@ const AdminIndex: FunctionComponent = () => {
                 description="Per-NASA-ID photo time and video channel overrides scoped by source and date range."
               />
               <NavCard
+                to="/admin/accessGrants"
+                title="Access Groups"
+                description="Reusable AUID lists used to restrict delivery of media overrides to authorized users."
+              />
+              <NavCard
                 to="/admin/pcdAudio"
                 title="PCD Audio"
                 description="Crew PCD audio recording metadata fetched from Imagery Online, stored by mission source."
@@ -119,9 +124,9 @@ const AdminIndex: FunctionComponent = () => {
                 description="Real-time management of all connected visitors organized by source and viewing date."
               />
               <NavCard
-                to="/admin/talkybotSocketStatus"
-                title="Talkybot S2s Connection Monitor"
-                description="Monitor the server-to-server socket connection to Talkybot."
+                to="/admin/cacheManager"
+                title="Cache Manager"
+                description="Report on cache size by source, type, and date, and purge stale entries."
               />
             </nav>
           </div>

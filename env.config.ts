@@ -4,64 +4,21 @@ export const environments = ["local", "fit", "test", "prod"] as const;
 
 export const config: DotenvConfig<typeof environments> = {
   /**
-   * Launchpad
-   * Only our prod URLs are added to launchpad prod. All environments (dev/int/prod) are added to launchpad sandbox.
-   * Ultimately we want to use sandbox launchpad for everything except prod (including local dev)
+   * Name of the session cookie supplied by the shared oauth2-proxy.
    */
-  OAUTH2_PROXY_COOKIE_SECRET: {
-    local: {
-      type: "generate-to-secret-if-missing",
-      length: 32,
-      characters: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-=",
-    },
-    default: { type: "required-from-secret" },
-  },
-  OAUTH2_PROXY_OIDC_ISSUER_URL: {
-    prod: "https://authfs.launchpad.nasa.gov/adfs",
-    default: "https://authfs.launchpad-sbx.nasa.gov/adfs",
-  },
-  OAUTH2_PROXY_LOGIN_URL: {
-    prod: "https://authfs.launchpad.nasa.gov/adfs/oauth2/authorize/",
-    default: "https://authfs.launchpad-sbx.nasa.gov/adfs/oauth2/authorize/",
-  },
-  OAUTH2_PROXY_REDEEM_URL: {
-    prod: "https://authfs.launchpad.nasa.gov/adfs/oauth2/token/",
-    default: "https://authfs.launchpad-sbx.nasa.gov/adfs/oauth2/token/",
-  },
-  OAUTH2_PROXY_OIDC_JWKS_URL: {
-    prod: "https://authfs.launchpad.nasa.gov/adfs/discovery/keys",
-    default: "https://authfs.launchpad-sbx.nasa.gov/adfs/discovery/keys",
-  },
-  OAUTH2_PROXY_WHITELIST_DOMAIN: {
-    prod: "authfs.launchpad.nasa.gov",
-    default: "authfs.launchpad-sbx.nasa.gov",
-  },
-  OAUTH2_PROXY_CLIENT_ID: {
-    prod: { type: "alternate-varname-from-secret-file", value: "LAUNCHPAD_PRODUCTION_CLIENT_ID" },
-    default: { type: "alternate-varname-from-secret-file", value: "LAUNCHPAD_SANDBOX_CLIENT_ID" },
-  },
-  OAUTH2_PROXY_CLIENT_SECRET: {
-    prod: {
-      type: "alternate-varname-from-secret-file",
-      value: "LAUNCHPAD_PRODUCTION_CLIENT_SECRET",
-    },
-    default: {
-      type: "alternate-varname-from-secret-file",
-      value: "LAUNCHPAD_SANDBOX_CLIENT_SECRET",
-    },
+  AUTH_COOKIE_NAME: {
+    default: "EMSS_SESSION",
   },
 
-  // Ultimately need to alter this based on what server we're on (prod/int/dev). Currently this override
-  // happens in the pipeline deploy script. `INSERT_SUBDOMAIN` that gets replaced
-  // with the appropriate subdomain during deploy.
-  OAUTH2_PROXY_REDIRECT_URL: {
-    // prod: "https://coda.fit.nasa.gov/api/v1/auth/nasalp/adfs/oidc/login",
-    // int: "https://coda-int.fit.nasa.gov/api/v1/auth/nasalp/adfs/oidc/login",
-    // dev: carbon, gold, iron, neon, oxygen...
-    local: "https://coda-local.fit.nasa.gov/api/v1/auth/nasalp/adfs/oidc/login",
-    default: "https://INSERT_SUBDOMAIN.fit.nasa.gov/api/v1/auth/nasalp/adfs/oidc/login",
+  /**
+   * Hostname of the shared oauth2-proxy this app delegates `auth_request` to.
+   * The proxy owns the OIDC dance with LaunchPad. The value is consumed at
+   * container start by nginx's standard template entrypoint.
+   */
+  AUTH_HOST: {
+    // All environments share production auth with the production Talkybot client.
+    default: "emss-auth.fit.nasa.gov",
   },
-  REDIS_CACHE_DIR: { local: "./.local/redis", default: "/d1/coda/redis" },
 
   /**
    * Directories on the host
@@ -79,7 +36,6 @@ export const config: DotenvConfig<typeof environments> = {
   //# Unlikely these ever need to change
   // Note: VITE vars are embedded at build time so no env-specific values like "prod" are allowed.
   VITE_PUBLIC_TALKYBOT_URL: { default: "https://talkybot.fit.nasa.gov" },
-  // VITE_PUBLIC_TALKYBOT_URL: { default: "https://neon-emss-dev.fit.nasa.gov" },
 
   // Although this would seem to change between envs, it is only the origin
   // header passed along with IO requests, and it is simpler to just always
@@ -306,9 +262,8 @@ export const config: DotenvConfig<typeof environments> = {
     default: "udp://127.0.0.1:514",
   },
 
-  // Mock up the user when running in non-docker local dev or else JWT errors will occur
+  // Set true explicitly in .env for offline development without the shared auth service.
   MOCK_USER: {
-    local: "true",
     default: "false",
   },
 

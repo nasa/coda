@@ -9,6 +9,7 @@ import gpsRoute from "./routes/db/gps";
 import ephemerisRoute from "./routes/db/ephemeris";
 import mediaOverridesRoute from "./routes/db/mediaOverrides";
 import ancillaryDataRoute from "./routes/db/ancillaryDataSources";
+import cacheRoute from "./routes/db/cache";
 import getCurrentUser from "./routes/user/auth";
 import logFromClient from "./routes/user/logFromClient";
 import profiler from "./routes/profiler/profiler";
@@ -16,6 +17,9 @@ import videoRoute from "./routes/db/video";
 import photoRoute from "./routes/db/photos";
 import assetOverridesRoute from "./routes/db/assetOverrides";
 import pcdAudioRoute from "./routes/db/pcdAudio";
+import accessGrantsRoute from "./routes/db/accessGrants";
+import restrictedVideosRoute from "./routes/restricted/videos";
+import commOverridesRoute from "./routes/external/commOverrides";
 import { getORM, globalValues } from "./global";
 import timeRoute from "./routes/time/time";
 import metricsRoutes from "./routes/metrics";
@@ -50,10 +54,14 @@ app.use("/api/v1/db/gps", gpsRoute);
 app.use("/api/v1/db/ephemeris", ephemerisRoute);
 app.use("/api/v1/db/mediaOverrides", mediaOverridesRoute);
 app.use("/api/v1/db/ancillaryDataSources", ancillaryDataRoute);
+app.use("/api/v1/db/cache", cacheRoute);
 app.use("/api/v1/db/videoStartTimeOverrides", videoRoute);
 app.use("/api/v1/db/photoTimeShifts", photoRoute);
 app.use("/api/v1/db/assetOverrides", assetOverridesRoute);
 app.use("/api/v1/db/pcdAudio", pcdAudioRoute);
+app.use("/api/v1/db/accessGrants", accessGrantsRoute);
+app.use("/api/v1/restricted/videos", restrictedVideosRoute); // routed through launchpad — see RESTRICTED_OVERRIDES.md
+app.use("/api/v1/external/comm-overrides", commOverridesRoute); // legacy comm overrides merged into the direct Talkybot client
 app.use("/api/v1/user/current", getCurrentUser); // routed through launchpad
 app.use("/api/v1/log/from-client", logFromClient);
 app.use("/api/v1/profile", profiler);

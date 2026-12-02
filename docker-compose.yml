@@ -32,6 +32,12 @@ services:
     depends_on:
       - apiv1
     <<: *send_container_logs_to_syslog
+    environment:
+      # Hostname of the shared oauth2-proxy this app delegates auth_request to.
+      # The official nginx entrypoint renders this into its auth templates at
+      # container start. See env.config.ts for per-environment values.
+      AUTH_HOST: ${AUTH_HOST}
+      AUTH_COOKIE_NAME: ${AUTH_COOKIE_NAME}
     volumes:
       - ${DOCKER_HOST_SSL_CERTS_DIR}:/etc/pki/tls/certs
       - ${DOCKER_HOST_SSL_PRIVATE_DIR}:/etc/pki/tls/private
@@ -55,56 +61,6 @@ services:
       # NOT actually moved over onto the container, just the variables are set.
       - ./.env
 
-  oauth2-proxy:
-    container_name: "${LOG_DATA_APP_ID}--oauth2"
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.5.1
-    command:
-      - --http-address
-      - 0.0.0.0:4180
-    depends_on:
-      - redis
-    <<: *send_container_logs_to_syslog
-    restart: always
-    environment:
-      OAUTH2_PROXY_PROVIDER: adfs
-      OAUTH2_PROXY_OIDC_ISSUER_URL: ${OAUTH2_PROXY_OIDC_ISSUER_URL}
-      OAUTH2_PROXY_CLIENT_ID: ${OAUTH2_PROXY_CLIENT_ID}
-      OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET}
-      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
-      OAUTH2_PROXY_REDIRECT_URL: ${OAUTH2_PROXY_REDIRECT_URL}
-      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET}
-      OAUTH2_PROXY_COOKIE_SECURE: true
-      OAUTH2_PROXY_REVERSE_PROXY: true
-
-      OAUTH2_PROXY_SKIP_OIDC_DISCOVERY: true
-      OAUTH2_PROXY_LOGIN_URL: ${OAUTH2_PROXY_LOGIN_URL}
-      OAUTH2_PROXY_REDEEM_URL: ${OAUTH2_PROXY_REDEEM_URL}
-      OAUTH2_PROXY_OIDC_JWKS_URL: ${OAUTH2_PROXY_OIDC_JWKS_URL}
-      OAUTH2_PROXY_WHITELIST_DOMAIN: ${OAUTH2_PROXY_WHITELIST_DOMAIN}
-
-      OAUTH2_PROXY_SET_XAUTHREQUEST: true
-      OAUTH2_PROXY_PASS_ACCESS_TOKEN: true
-      OAUTH2_PROXY_OIDC_EMAIL_CLAIM: AUID
-
-      OAUTH2_PROXYSET_SET_AUTHORIZATION_HEADER: true
-      OAUTH2_PROXYSET_SET_BASIC_AUTH: true
-
-      # Just do LaunchPad auth, don't make the user click a button
-      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: true
-
-      OAUTH2_PROXY_COOKIE_NAME: SESSION
-      OAUTH2_PROXY_COOKIE_SAMESITE: lax
-      OAUTH2_PROXY_SESSION_STORE_TYPE: redis
-      OAUTH2_PROXY_REDIS_CONNECTION_URL: redis://redis
-
-  redis:
-    container_name: "${LOG_DATA_APP_ID}--redis"
-    image: redis:7.2.4-alpine3.19
-    restart: always
-    <<: *send_container_logs_to_syslog
-    volumes:
-      - ${REDIS_CACHE_DIR}:/data
-
   database:
     container_name: "${LOG_DATA_APP_ID}--database"
     image: ${DOCKER_IMAGE_DATABASE} # from env.config.ts
@@ -116,11 +72,16 @@ services:
       POSTGRES_PASSWORD: ${DB_PASS}
       POSTGRES_DB: ${DB_NAME}
     healthcheck:
-      test: "pg_isready -U postgres && psql --username=postgres --list && psql --username=postgres ${DB_NAME} -c 'SELECT tablename FROM pg_catalog.pg_tables LIMIT 1'"
+      # Check over TCP (-h 127.0.0.1), not the Unix socket. While a first-time init is restoring
+      # /docker-entrypoint-initdb.d/coda.sql, Postgres runs a temporary server that only listens on
+      # the socket, so a socket check reports healthy mid-restore and apiv1 starts too early.
+      test: "pg_isready -h 127.0.0.1 -U postgres && psql -h 127.0.0.1 --username=postgres --list && psql -h 127.0.0.1 --username=postgres ${DB_NAME} -c 'SELECT tablename FROM pg_catalog.pg_tables LIMIT 1'"
       interval: 30s # how often to check health
       timeout: 5s # fail if it takes longer than this
       retries: 6 # max consecutive failures
-      start_period: 15s # db takes about 20 seconds to come up
+      # Failures during start_period don't count, and the first passing check ends it early, so
+      # normal starts (~20s) aren't slowed. The long window covers restoring a prod dump on import.
+      start_period: 15m
     volumes:
       # map the DB data to be stored outside the container
       - ${DOCKER_DB_DATA_DIR}:/var/lib/postgresql/data

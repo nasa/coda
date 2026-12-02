@@ -4,29 +4,97 @@
 # Put these jobs in a separate file so they can be included in both gitlab-ci.yml files
 #
 
+.db-upgrade-dump-helpers:
+  script:
+    - |
+      DB_INIT_DIR="${DOCKER_DB_INIT_DIR:-/d1/coda/db-init}"
+      UPGRADE_DUMP="${DB_INIT_DIR}/restore-dump.sql"
+
+      archive_upgrade_dumps() {
+        local dump archive_dir
+        archive_dir="$(dirname -- "${DB_INIT_DIR}")/db-upgrade-archive"
+        for dump in "${UPGRADE_DUMP}" "${UPGRADE_DUMP}.bak" "${UPGRADE_DUMP}.bak."*~; do
+          if sudo test -f "${dump}"; then
+            sudo install -d -m 700 -- "${archive_dir}"
+            sudo mv --backup=numbered -- "${dump}" "${archive_dir}/"
+            echo "Archived ${dump##*/} in ${archive_dir}."
+          fi
+        done
+      }
+
 .db-import-template:
   when: manual
   stage: stageless
   needs: ["z:db-export:prod"]
-  timeout: 10 minutes
+  timeout: 30 minutes
   variables:
     GIT_STRATEGY: none
+    API_READINESS_ATTEMPTS: "30"
   script:
     # init sudo ability
     - echo "${DEPLOY_SUDO_PASS}" | sudo -S touch /tmp/somefile
     - PROJECT_DIR=$(pwd)
     - cd /opt/coda
-    - cp "${PROJECT_DIR}/coda.sql" /d1/coda/db-init/coda.sql
+    - source ./.env
+    - !reference [.db-upgrade-dump-helpers, script]
+    - |
+      if [[ ! "${API_READINESS_ATTEMPTS}" =~ ^[1-9][0-9]*$ ]]; then
+        echo "API_READINESS_ATTEMPTS must be a positive integer." >&2
+        exit 1
+      fi
+      if [[ ! -d "${DB_INIT_DIR}" || ! -r "${DB_INIT_DIR}" || ! -x "${DB_INIT_DIR}" ]]; then
+        echo "Cannot inspect PostgreSQL init directory ${DB_INIT_DIR}" >&2
+        exit 1
+      fi
+      DB_DATA_DIR=$(sudo realpath -m -- "${DOCKER_DB_DATA_DIR:-/d1/coda/postgres}")
+      init_path=$(realpath -m -- "${DB_INIT_DIR}")
+      if [[ "${DB_DATA_DIR}" == / || "${init_path}/" == "${DB_DATA_DIR}/"* ||
+        "${DB_DATA_DIR}/" == "${init_path}/"* ]]; then
+        echo "PostgreSQL data and init directories must be separate. Refusing to remove ${DB_DATA_DIR}." >&2
+        exit 1
+      fi
+      # A leftover upgrade dump would run after coda.sql and overwrite data from the import.
+      archive_upgrade_dumps
+      shopt -s nullglob
+      for init_file in "${DB_INIT_DIR}"/*; do
+        case "${init_file##*/}" in
+          coda.sql) ;;
+          *.sh|*.sql|*.sql.gz|*.sql.xz|*.sql.zst)
+            echo "Unexpected PostgreSQL initializer: ${init_file}" >&2
+            exit 1
+            ;;
+        esac
+      done
+    - cp "${PROJECT_DIR}/coda.sql" "${DB_INIT_DIR}/coda.sql"
 
     # Stop docker compose, then remove database files
     - sudo /usr/bin/docker compose down --remove-orphans
-    - sudo rm -rf /d1/coda/postgres
+    - sudo rm -rf -- "${DB_DATA_DIR}"
 
-    # Bring docker compose back up, which will use the file at /d1/coda/db-init/coda.sql, then remove it
-    - sudo /usr/bin/docker compose up -d
-    - sudo rm -f /d1/coda/db-init/coda.sql
+    # Bring docker compose back up so PostgreSQL loads coda.sql.
+    # --wait blocks until the database healthcheck passes (over TCP, so only after the restore
+    # finishes) and the other services are running, and fails the job if they don't.
+    - sudo /usr/bin/docker compose up -d --wait
+    - sudo rm -f -- "${DB_INIT_DIR}/coda.sql"
 
-    # Migrations will be run when the apiv1 container restarts
+    # Compose checks that apiv1 started. The time endpoint also verifies its startup migrations.
+    - |
+      api_ready=false
+      for ((attempt = 0; attempt < API_READINESS_ATTEMPTS; attempt++)); do
+        if sudo /usr/bin/docker compose exec -T apiv1 node -e \
+          'fetch("http://127.0.0.1:3001/api/v1/time", { signal: AbortSignal.timeout(2000) }).then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))' \
+          > /dev/null 2>&1; then
+          api_ready=true
+          break
+        fi
+        sleep 2
+      done
+      if [[ "${api_ready}" != true ]]; then
+        echo "CODA API did not become ready after database import." >&2
+        sudo /usr/bin/docker compose logs --tail 80 apiv1
+        exit 1
+      fi
+      echo "CODA API is responding after database import."
 
 z:db-import:carbon:
   extends:

@@ -73,14 +73,8 @@ RUN rm -rf /usr/share/nginx/html/*
 # Copy built files to nginx root
 COPY --from=builder /clientsrc/.local/vite/dist /usr/share/nginx/html
 
-# Nginx config files
-COPY /docker/nginx/nginx.conf /etc/nginx/nginx.conf
-COPY /docker/nginx/setup-auth.conf /etc/nginx/setup-auth.conf
-COPY /docker/nginx/route-require-auth.conf /etc/nginx/route-require-auth.conf
-# COPY /docker/nginx/*.conf /etc/nginx/*.conf
-
-COPY ./docker/nginx/loggedout.html /usr/share/nginx/html/
-COPY ./docker/nginx/loggedin.html /usr/share/nginx/html/
+# Copy nginx configuration and static files to their image destinations.
+COPY docker/nginx/root/ /
 
 # This image is intended to be run with docker-compose. See docker-compose*.yml files for necessary
 # environment variables

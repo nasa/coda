@@ -9,6 +9,7 @@
     "make-dotenv": "make-dotenv",
     "build": "npm run vite:build && npm run api:build",
     "dev": "concurrently -n vite,api \"npm run vite:dev:wait\" \"npm run api:dev\"",
+    "dev:cert": "node ./scripts/make-dev-ssl-cert.mjs",
     "test": "vitest run --config vitest.config.mts",
     "test:all": "npm run lint && npm run tsc && npm run build && npm run test",
     "test:coverage": "vitest run --coverage --config vitest.config.mts",
@@ -29,7 +30,7 @@
     "vite:build": "vite build --emptyOutDir",
     "vite:dev": "vite",
     "vite:dev:debug": "vite dev --debug",
-    "vite:dev:wait": "wait-on http://localhost:3001/api/v1/health && vite",
+    "vite:dev:wait": "wait-on http://127.0.0.1:3001/api/v1/health && vite",
     "api:build": "node esbuild.mjs",
     "api:build:watch": "npm run api:build -- --watch",
     "api:dev": "rimraf ./.local/express/dist && cross-env NODE_ENV=development  npm run api:build:watch",
@@ -37,7 +38,9 @@
     "migration:up": "npx tsx node_modules/@mikro-orm/cli/cli.js migration:up",
     "migration:down": "npx tsx node_modules/@mikro-orm/cli/cli.js migration:down",
     "migration:create": "npx tsx node_modules/@mikro-orm/cli/cli.js migration:create && npx prettier --write ./src/server/database/migrations/Migration20*.ts --ignore-path .prettierignore",
-    "migration:fresh": "npx tsx node_modules/@mikro-orm/cli/cli.js migration:fresh"
+    "migration:fresh": "npx tsx node_modules/@mikro-orm/cli/cli.js migration:fresh",
+    "setup:public": "npm install && node ./emss-fallback/install.mjs",
+    "docker:services:public": "docker compose -f docker-compose.yml -f docker-compose.services.yml up -d"
   },
   "repository": {
     "type": "git",
@@ -57,11 +60,6 @@
     "prom-client": "15.1.3"
   },
   "devDependencies": {
-    "@emss/logger": "0.12.0",
-    "@emss/make-dotenv": "0.5.0",
-    "@emss/oauth2-proxy-backend": "0.8.0",
-    "@emss/oauth2-proxy-frontend": "0.4.0",
-    "@emss/utils": "0.7.0",
     "@eslint/compat": "2.1.0",
     "@eslint/eslintrc": "3.3.5",
     "@eslint/js": "9.39.4",
@@ -74,7 +72,6 @@
     "@types/cors": "2.8.19",
     "@types/express": "5.0.6",
     "@types/geojson": "7946.0.16",
-    "@types/leo-profanity": "1.5.5",
     "@types/lodash": "4.17.24",
     "@types/mapbox-gl": "3.5.0",
     "@types/node": "24.13.2",
@@ -107,12 +104,12 @@
     "express": "5.2.1",
     "fast-xml-parser": "5.9.3",
     "hls.js": "1.6.16",
-    "leo-profanity": "1.9.0",
     "lodash": "4.18.1",
     "lzutf8": "0.6.3",
     "mapbox-gl": "3.25.0",
     "maplibre-gl": "5.24.0",
     "nodemon": "3.1.14",
+    "obscenity": "0.4.6",
     "paper": "0.12.18",
     "path": "0.12.7",
     "plotly.js-basic-dist": "3.6.0",
@@ -137,8 +134,16 @@
     "undici": "8.5.0",
     "uuid": "14.0.1",
     "vite": "8.1.0",
+    "vite-plugin-mkcert": "2.1.0",
     "vitest": "4.1.9",
     "wait-on": "9.0.10"
+  },
+  "optionalDependencies": {
+    "@emss/logger": "0.12.0",
+    "@emss/make-dotenv": "0.5.0",
+    "@emss/oauth2-proxy-backend": "0.8.0",
+    "@emss/oauth2-proxy-frontend": "0.4.0",
+    "@emss/utils": "0.7.0"
   },
   "browser": {
     "services/iss-wiki-server": false

@@ -1,7 +1,13 @@
 import { deepEqual, refEqual, useAppSelector } from "utils/useAppSelector";
 import { usePlayheadDate } from "store/hooks";
 import { faCalendarAlt, faClock, faQuestionCircle } from "@fortawesome/free-regular-svg-icons";
-import { faBookmark, faChevronDown, faEye, faTableCells } from "@fortawesome/free-solid-svg-icons";
+import {
+  faBookmark,
+  faChevronDown,
+  faEye,
+  faShieldHalved,
+  faTableCells,
+} from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Calendar } from "components/interface/calendar";
 import { ModalDropdown } from "components/interface/dropdown-modal";
@@ -21,6 +27,7 @@ import { generateShareURL } from "utils/share-state";
 import { isSameDate } from "utils/date";
 import { useAppDispatch } from "utils/useAppDispatch";
 import { startClock, stopClock, setAppSeconds } from "store/clock";
+import { restrictedVideoPreferenceKey, setShowRestrictedVideo } from "store/videos";
 import ClockInterval from "components/framework/ClockInterval";
 
 const LoaderHelpMenu: FunctionComponent<{
@@ -304,6 +311,38 @@ export const SocketStatus: FunctionComponent<{ socketStatus: ClientSocketStatus 
   );
 };
 
+const RestrictedVideoSwitch: FunctionComponent = () => {
+  const dispatch = useAppDispatch();
+  const available = useAppSelector((state) => state.videos.restrictedManifest !== null, refEqual);
+  const enabled = useAppSelector((state) => state.videos.showRestrictedVideo, refEqual);
+  if (!available) return null;
+
+  const toggle = () => {
+    dispatch(setShowRestrictedVideo(!enabled));
+    try {
+      sessionStorage.setItem(restrictedVideoPreferenceKey, String(!enabled));
+    } catch {
+      // Keep the in-memory preference when browser storage is unavailable.
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-label="Show restricted video"
+      aria-checked={enabled}
+      className={styles.restrictedAccess}
+      data-tooltip-id="app-tooltip"
+      data-tooltip-content={enabled ? "Hide restricted video" : "Show restricted video"}
+      onClick={toggle}
+    >
+      <FontAwesomeIcon icon={faShieldHalved} />
+      <span className={styles.sliderTrack} aria-hidden="true" />
+    </button>
+  );
+};
+
 const Header: FunctionComponent<{
   helpLoaderOpen: boolean;
   setHelpLoaderOpen: (val: boolean) => void;
@@ -348,6 +387,9 @@ const Header: FunctionComponent<{
         </div>
       </div>
       <div className={styles.right}>
+        <div>
+          <RestrictedVideoSwitch />
+        </div>
         <div>
           <SocketStatus socketStatus={socketStatus} />
         </div>

@@ -14,19 +14,21 @@ import AdminPhoto from "pages/admin/photoTimeShifts";
 import AdminAssetOverrides from "pages/admin/assetOverrides";
 import AdminPcdAudio from "pages/admin/pcdAudio";
 import { EditPcdAudioRecord } from "pages/admin/pcdAudioUpsert";
+import AdminAccessGrants from "pages/admin/accessGrants";
 import { EditGPSRecord } from "pages/admin/gpsUpsert";
 import { EditMediaOverridesRecord } from "pages/admin/mediaOverridesUpsert";
 import { EditAncillaryDataRecord } from "pages/admin/ancillaryDataUpsert";
 import { EditVideoRecord } from "pages/admin/videoStartTimeOverrideUpsert";
 import { EditPhotoRecord } from "pages/admin/photoTimeShiftUpsert";
 import { EditAssetOverrideRecord } from "pages/admin/assetOverrideUpsert";
+import { EditAccessGrantRecord } from "pages/admin/accessGrantUpsert";
 import { EnsureLogin } from "./packages/EnsureLogin";
 import { Tooltip } from "react-tooltip";
 import HLSPage from "pages/hls";
 import ServerSocketStatus from "pages/admin/socketStatus";
-import TalkybotSocketStatus from "pages/admin/talkybotSocketStatus";
 import FetchInspector from "pages/admin/fetchInspector";
 import AdminEphemeris from "pages/admin/ephemeris";
+import AdminCacheManager from "pages/admin/cacheManager";
 
 const App = (): React.ReactElement => {
   return (
@@ -45,6 +47,7 @@ const App = (): React.ReactElement => {
         <Route path="/admin/videoStartTimeOverrides" element={<AdminVideo />} />
         <Route path="/admin/photoTimeShifts" element={<AdminPhoto />} />
         <Route path="/admin/assetOverrides" element={<AdminAssetOverrides />} />
+        <Route path="/admin/accessGrants" element={<AdminAccessGrants />} />
         <Route path="/admin/gpsUpsert" element={<EditGPSRecord />} />
         <Route path="/admin/mediaOverridesUpsert" element={<EditMediaOverridesRecord />} />
         <Route path="/admin/ancillaryDataUpsert" element={<EditAncillaryDataRecord />} />
@@ -53,10 +56,11 @@ const App = (): React.ReactElement => {
         <Route path="/admin/assetOverrideUpsert" element={<EditAssetOverrideRecord />} />
         <Route path="/admin/pcdAudio" element={<AdminPcdAudio />} />
         <Route path="/admin/pcdAudioUpsert" element={<EditPcdAudioRecord />} />
+        <Route path="/admin/accessGrantUpsert" element={<EditAccessGrantRecord />} />
         <Route path="/admin/ephemeris" element={<AdminEphemeris />} />
+        <Route path="/admin/cacheManager" element={<AdminCacheManager />} />
         <Route path="/hls" element={<HLSPage />} />
         <Route path="/admin/socketStatus" element={<ServerSocketStatus />} />
-        <Route path="/admin/talkybotSocketStatus" element={<TalkybotSocketStatus />} />
         <Route path="/admin/fetchInspector" element={<FetchInspector />} />
       </Routes>
       <Tooltip
