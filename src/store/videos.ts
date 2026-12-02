@@ -1,6 +1,23 @@
-import { createSlice } from "@reduxjs/toolkit";
+import { createSelector, createSlice } from "@reduxjs/toolkit";
 
-export const initialState: VideosState = {
+export const restrictedVideoPreferenceKey = "coda.showRestrictedVideo";
+
+function readRestrictedVideoPreference(): boolean {
+  try {
+    return globalThis.sessionStorage?.getItem(restrictedVideoPreferenceKey) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+type VideoStoreState = VideosState & {
+  restrictedManifest: FetchResponse<VideoFile[]> | null;
+  showRestrictedVideo: boolean;
+};
+
+export const initialState: VideoStoreState = {
+  restrictedManifest: null,
+  showRestrictedVideo: readRestrictedVideoPreference(),
   videoFiles: [],
   mtxPlaybackAvailability: {},
   mtxHlsEndpoints: [],
@@ -18,8 +35,17 @@ export const videoSlice = createSlice({
       state.metadataIo = action.payload.fetchMetadata;
     },
 
+    setRestrictedManifest: (state, action: { payload: FetchResponse<VideoFile[]> | null }) => {
+      state.restrictedManifest = action.payload;
+    },
+
+    setShowRestrictedVideo: (state, action: { payload: boolean }) => {
+      state.showRestrictedVideo = action.payload;
+    },
+
     /** Clear all videos from the store */
     clearVideos: (state) => {
+      state.restrictedManifest = null;
       state.videoFiles = [];
       state.metadataIo = null;
     },
@@ -52,5 +78,35 @@ export const videoSlice = createSlice({
   },
 });
 
-export const { addVideos, clearVideos, fetchErrorIo, fetchErrorMtx, setMtxPlayback } =
-  videoSlice.actions;
+export const {
+  addVideos,
+  clearVideos,
+  fetchErrorIo,
+  fetchErrorMtx,
+  setMtxPlayback,
+  setRestrictedManifest,
+  setShowRestrictedVideo,
+} = videoSlice.actions;
+
+/** The same manifest drives playback, channel availability, status and timeline coverage. */
+export const selectPlaybackVideos = createSelector(
+  [(state: { videos: VideoStoreState }) => state.videos],
+  ({
+    restrictedManifest,
+    showRestrictedVideo,
+    videoFiles,
+    metadataIo,
+    mtxPlaybackAvailability,
+    mtxHlsEndpoints,
+    metadataMtx,
+  }): VideosState => {
+    const selected = showRestrictedVideo ? restrictedManifest : null;
+    return {
+      videoFiles: selected?.data ?? videoFiles,
+      metadataIo: selected?.fetchMetadata ?? metadataIo,
+      mtxPlaybackAvailability,
+      mtxHlsEndpoints,
+      metadataMtx,
+    };
+  }
+);

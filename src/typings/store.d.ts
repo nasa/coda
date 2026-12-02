@@ -74,6 +74,8 @@ type GPSState = {
 interface TalkybotState {
   audioFiles: TbAudioFileConverted[];
   metadata: FetchMetadata | null;
+  connectionError: string | null;
+  retryCount: number;
 }
 
 /**
@@ -91,8 +93,6 @@ type UserState = {
   user: EmssUser;
   /** Whether live video (MTX/HLS) is enabled for this session (can be disabled by an admin) */
   liveVideoEnabled: boolean;
-  /** Whether the current view has an active restricted override that the user has been granted access to */
-  restrictedVideoOverrideActive: boolean;
 };
 
 /**

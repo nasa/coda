@@ -283,15 +283,22 @@
   margin: 0 1px 0 0;
 }
 
-.userCount {
+.userCount,
+.restrictedAccess {
   display: flex;
-  flex-direction: row;
-  gap: 4px;
+  align-items: center;
+  box-sizing: border-box;
+  height: 31px;
+  margin-top: 3px;
   border: 1px solid var(--greyish);
   border-radius: var(--radius);
-  padding: 5px 4px 5px 4px;
-  margin: 3px 10px 0 0;
   cursor: pointer;
+}
+
+.userCount {
+  gap: 4px;
+  padding: 5px 4px;
+  margin-right: 10px;
 }
 
 .userCountIcon {
@@ -304,17 +311,36 @@
 }
 
 .restrictedAccess {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  border: 1px solid var(--greyish);
-  border-radius: var(--radius);
-  padding: 5px 5px 6px 3px;
-  margin: 2px 0 0 0;
+  gap: 7px;
+  padding: 0 9px;
   color: var(--greyish);
-  cursor: default;
+  background: transparent;
+  font: inherit;
 }
 
-.restrictedAccessIcon {
-  margin: 2px 2px 0 6px;
+.sliderTrack {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 30px;
+  height: 19px;
+  padding: 0 3px;
+  border: 1px solid currentcolor;
+  border-radius: 10px;
+}
+
+.sliderTrack::before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.restrictedAccess[aria-checked="true"] .sliderTrack {
+  justify-content: flex-end;
+}
+
+.restrictedAccess[aria-checked="true"] {
+  color: white;
 }

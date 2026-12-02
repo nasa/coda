@@ -1,3 +1,4 @@
+import { selectPlaybackVideos } from "store/videos";
 import get from "lodash/get";
 import isNil from "lodash/isNil";
 import paper from "paper";
@@ -23,7 +24,7 @@ import ClockInterval from "components/framework/ClockInterval";
 const NavTimeline: FunctionComponent<{ source: Source }> = ({ source }) => {
   const dispatch = useAppDispatch();
   const dayNights: DayNightState = useAppSelector((state) => state.dayNight, deepEqual);
-  const videos: VideosState = useAppSelector((state) => state.videos, deepEqual);
+  const videos: VideosState = useAppSelector(selectPlaybackVideos, deepEqual);
   const photos: PhotosState = useAppSelector((state) => state.photos, deepEqual);
   const sequences: SequencesState = useAppSelector((state) => state.sequences, deepEqual);
   const audioFiles: TbAudioFileConverted[] = useAppSelector(
