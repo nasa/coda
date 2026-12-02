@@ -395,6 +395,11 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
   // Clock state from Redux
   const playheadDate = usePlayheadDate();
   const isRunning = useAppSelector((state) => state.clock.isRunning, refEqual);
+  const appSecondsAtStartStop = useAppSelector(
+    (state) => state.clock.appSecondsAtStartStop,
+    refEqual
+  );
+  const startStopTimestamp = useAppSelector((state) => state.clock.startStopTimestamp, refEqual);
   const [appSeconds, setLocalAppSeconds] = useState(0);
 
   // Per-channel audio element refs: channel name → HTMLAudioElement
@@ -458,10 +463,15 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
             // sends it via crossOrigin="use-credentials".
             srcUrl = file.audioUrl || getTalkybotAudioUrl(file.fileUuid);
           }
-          const playOffset =
-            appSeconds - timing.startSeconds < file.duration
-              ? appSeconds - timing.startSeconds
-              : -1;
+          // ClockInterval floors appSeconds to whole seconds, which is fine for choosing the
+          // active clip but too coarse for audio sync (up to 1s of error, which triggered
+          // re-seek loops). Use the precise, unfloored clock position for the offset.
+          const preciseAppSeconds =
+            isRunning && startStopTimestamp
+              ? appSecondsAtStartStop + (Date.now() - Date.parse(startStopTimestamp)) / 1000
+              : appSeconds;
+          const offset = Math.max(0, preciseAppSeconds - timing.startSeconds);
+          const playOffset = offset < file.duration ? offset : -1;
           nextStates.set(channel, { srcUrl, playOffset });
           found = true;
           break;
@@ -474,7 +484,15 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
     }
 
     setChannelAudioStates(nextStates);
-  }, [channelTimingMap, appSeconds, paneStateData.isMuted, paneStateData.sgChannels]);
+  }, [
+    channelTimingMap,
+    appSeconds,
+    paneStateData.isMuted,
+    paneStateData.sgChannels,
+    isRunning,
+    appSecondsAtStartStop,
+    startStopTimestamp,
+  ]);
 
   // Drive play/pause for every channel's audio element whenever state changes.
   useEffect(() => {
@@ -488,25 +506,26 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
       }
 
       // Swap src only when the URL changes to avoid unnecessary reloads
-      if (el.src !== state.srcUrl && !el.src.endsWith(state.srcUrl)) {
+      const srcChanged = el.src !== state.srcUrl && !el.src.endsWith(state.srcUrl);
+      if (srcChanged) {
         el.src = state.srcUrl;
-      }
-
-      const isPlaying =
-        el.currentTime > 0 && !el.paused && !el.ended && el.readyState > el.HAVE_CURRENT_DATA;
-
-      if (Math.abs(el.currentTime - state.playOffset) > 1) {
+        el.currentTime = state.playOffset;
+      } else if (
+        // Only correct drift once the clip is actually playable. Seeking while a fresh
+        // (uncached) clip is still buffering restarts the load, so currentTime never catches
+        // up and we'd re-seek every tick — audible as stuttering on recent utterances.
+        !el.seeking &&
+        el.readyState >= el.HAVE_FUTURE_DATA &&
+        Math.abs(el.currentTime - state.playOffset) > 2
+      ) {
         el.currentTime = state.playOffset;
       }
 
-      try {
-        if (isRunning) {
-          if (!isPlaying) el.play();
-        } else {
-          el.pause();
-        }
-      } catch (e) {
-        // eat play errors — they are all benign (e.g. interrupted by a src change)
+      if (isRunning) {
+        // play() rejects asynchronously (e.g. interrupted by a src change); those are benign
+        if (el.paused) el.play().catch(() => {});
+      } else {
+        el.pause();
       }
     }
 
