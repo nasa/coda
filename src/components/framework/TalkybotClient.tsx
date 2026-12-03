@@ -156,7 +156,7 @@ const TalkybotClient: FunctionComponent = () => {
 
       try {
         if (setupError) throw new Error(setupError);
-        const nativeFiles = await fetchTalkybotTranscript(date, controller.signal);
+        const nativeFiles = await fetchTalkybotTranscript(date, source, controller.signal);
         if (cancelled) return;
 
         const converted = nativeFiles.map(toTbAudioFileConverted);
@@ -189,6 +189,7 @@ const TalkybotClient: FunctionComponent = () => {
           }
         }
       } catch (e) {
+        if (cancelled) return;
         ConsoleLogger.warn("TalkybotClient: comm-overrides fetch error:", e);
       }
     };
