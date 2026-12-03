@@ -122,6 +122,12 @@
   padding: 2px 0 0 0;
   flex: 1;
   min-width: 0;
+  /*
+   * Match Talkybot's `word-break: break-word` (deprecated; spec-equivalent to
+   * `overflow-wrap: anywhere`) so long unbroken strings wrap instead of
+   * forcing a horizontal scrollbar.
+   */
+  overflow-wrap: anywhere;
 }
 
 .utteranceTextMain {
@@ -250,7 +256,10 @@
     inset: auto;
     margin: 2px 0;
     position-area: block-end span-inline-end;
-    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+    position-try-fallbacks:
+      flip-inline,
+      flip-block,
+      flip-block flip-inline;
   }
 }
 
