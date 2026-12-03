@@ -1,5 +1,5 @@
 import { HelpButton } from "components/interface/pane-help-control-button";
-import { FunctionComponent, useEffect, useMemo, useRef, useState } from "react";
+import { FunctionComponent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { deepEqual, refEqual, useAppSelector } from "utils/useAppSelector";
 import { useAppDispatch } from "utils/useAppDispatch";
 import { setPaneStateDataValue } from "store/framework";
@@ -70,8 +70,7 @@ export const CommControls: FunctionComponent<{
   groupDimensions: number[];
 }> = ({ paneInstanceId, groupDimensions }) => {
   const dispatch = useAppDispatch();
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const channelMenuId = useId();
 
   const minWidth = 480; // minimum width of the transcript pane before breaking into dropdown for downlinks
 
@@ -116,17 +115,6 @@ export const CommControls: FunctionComponent<{
     dispatch,
     paneInstanceId,
   ]);
-
-  // Close dropdown when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setDropdownOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
 
   const toggleChannel = (channel: string) => {
     const currentChannels = paneStateData.sgChannels || [];
@@ -187,11 +175,8 @@ export const CommControls: FunctionComponent<{
     }
 
     return (
-      <div className={styles.channelDropdown} ref={dropdownRef}>
-        <button
-          className={styles.channelDropdownButton}
-          onClick={() => setDropdownOpen(!dropdownOpen)}
-        >
+      <div className={styles.channelDropdown}>
+        <button className={styles.channelDropdownButton} popoverTarget={channelMenuId}>
           <span>
             {selectedCount === totalCount
               ? "Channels"
@@ -203,26 +188,22 @@ export const CommControls: FunctionComponent<{
         <div className={styles.channelDropdownArrow}>
           <FontAwesomeIcon icon={faChevronDown} size="sm" />
         </div>
-        {dropdownOpen && (
-          <div className={styles.channelDropdownMenu}>
-            {availableChannels.map((channel, index) => (
-              <div
-                key={channel}
-                className={styles.channelDropdownItem}
-                onClick={() => toggleChannel(channel)}
-                style={{ backgroundColor: channelColors[index % channelColors.length] }}
-              >
-                <input
-                  type="checkbox"
-                  checked={paneStateData.sgChannels?.includes(channel) || false}
-                  onChange={() => toggleChannel(channel)}
-                  onClick={(e) => e.stopPropagation()}
-                />
-                <label>{channel}</label>
-              </div>
-            ))}
-          </div>
-        )}
+        <div id={channelMenuId} className={styles.channelDropdownMenu} popover="auto">
+          {availableChannels.map((channel, index) => (
+            <label
+              key={channel}
+              className={styles.channelDropdownItem}
+              style={{ backgroundColor: channelColors[index % channelColors.length] }}
+            >
+              <input
+                type="checkbox"
+                checked={paneStateData.sgChannels?.includes(channel) || false}
+                onChange={() => toggleChannel(channel)}
+              />
+              {channel}
+            </label>
+          ))}
+        </div>
       </div>
     );
   };

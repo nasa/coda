@@ -165,12 +165,12 @@ describe("talkybot", () => {
             name: "Sim SG-1",
             slug: "sim-1-sg-1",
             sim: true,
-            groups: [{ id: 2, name: "Sim", slug: "sim" }],
+            groups: [{ id: 2, name: "Artemis", slug: "artemis" }],
           },
         })
       );
       expect(converted.channel).toBe("sim-1-sg-1");
-      expect(converted.groups).toEqual([{ id: 2, name: "Sim", slug: "sim" }]);
+      expect(converted.groups).toEqual([{ id: 2, name: "Artemis", slug: "artemis" }]);
       expect(converted.sim).toBe(true);
     });
 
@@ -213,25 +213,35 @@ describe("talkybot", () => {
       expect(filterAudioFilesForSource([file], "TEST_EVENTS")).toEqual([]);
     });
 
-    it("should drop simulated ISS files for every source (sim-ISS is never shown in CODA)", () => {
-      const file = buildConvertedFile({ sim: true });
-      expect(filterAudioFilesForSource([file], "ISS")).toEqual([]);
-      expect(filterAudioFilesForSource([file], "TEST_EVENTS")).toEqual([]);
-      expect(filterAudioFilesForSource([file], "ARTEMIS")).toEqual([]);
+    it("should show ISS and Artemis simulation files together in Test Events", () => {
+      const mission = buildConvertedFile();
+      const issSim = buildConvertedFile({ fileUuid: "f2", channel: "sim-1-sg-1", sim: true });
+      const artemisSim = buildConvertedFile({
+        fileUuid: "f3",
+        channel: "sim-xpl-afd-1",
+        groups: [{ id: 2, name: "Artemis", slug: "artemis" }],
+        sim: true,
+      });
+      const files = [mission, issSim, artemisSim];
+
+      expect(filterAudioFilesForSource(files, "ISS")).toEqual([mission]);
+      expect(filterAudioFilesForSource(files, "TEST_EVENTS")).toEqual([issSim, artemisSim]);
+      expect(filterAudioFilesForSource(files, "ARTEMIS")).toEqual([artemisSim]);
     });
 
-    it("should route a miscellaneous group to both TEST_EVENTS and ARTEMIS", () => {
+    it("should route a non-ISS mission file to Artemis only", () => {
       const file = buildConvertedFile({ groups: [{ id: 3, name: "Test", slug: "test" }] });
-      expect(filterAudioFilesForSource([file], "TEST_EVENTS")).toEqual([file]);
+      expect(filterAudioFilesForSource([file], "TEST_EVENTS")).toEqual([]);
       expect(filterAudioFilesForSource([file], "ARTEMIS")).toEqual([file]);
       expect(filterAudioFilesForSource([file], "ISS")).toEqual([]);
     });
 
-    it("should keep files with no group info for backward compatibility (e.g. legacy overrides)", () => {
-      const file = buildConvertedFile({ groups: [], override: true });
-      expect(filterAudioFilesForSource([file], "ISS")).toEqual([file]);
-      expect(filterAudioFilesForSource([file], "TEST_EVENTS")).toEqual([file]);
-      expect(filterAudioFilesForSource([file], "ARTEMIS")).toEqual([file]);
+    it("should apply the sim flag to ungrouped Talkybot files", () => {
+      const mission = buildConvertedFile({ groups: [] });
+      const sim = buildConvertedFile({ fileUuid: "f2", sim: true, groups: [] });
+      expect(filterAudioFilesForSource([mission, sim], "TEST_EVENTS")).toEqual([sim]);
+      expect(filterAudioFilesForSource([mission, sim], "ISS")).toEqual([mission]);
+      expect(filterAudioFilesForSource([mission, sim], "ARTEMIS")).toEqual([mission, sim]);
     });
 
     it("should include a file that matches via any of its multiple groups", () => {
@@ -241,9 +251,9 @@ describe("talkybot", () => {
           { id: 3, name: "Test", slug: "test" },
         ],
       });
-      // "iss" alone would not route to TEST_EVENTS, but the "test" group does
-      expect(filterAudioFilesForSource([file], "TEST_EVENTS")).toEqual([file]);
+      expect(filterAudioFilesForSource([file], "ARTEMIS")).toEqual([file]);
       expect(filterAudioFilesForSource([file], "ISS")).toEqual([file]);
+      expect(filterAudioFilesForSource([file], "TEST_EVENTS")).toEqual([]);
     });
   });
 });

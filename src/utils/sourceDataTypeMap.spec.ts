@@ -112,34 +112,16 @@ describe("sourceDataTypeMap", () => {
       expect(getSourcesForTalkybotGroup("iss", false)).toEqual(["ISS"]);
     });
 
-    it("should drop simulated ISS traffic entirely", () => {
-      expect(getSourcesForTalkybotGroup("iss", true)).toEqual([]);
+    it("should route simulated ISS traffic to Test Events only", () => {
+      expect(getSourcesForTalkybotGroup("iss", true)).toEqual(["TEST_EVENTS"]);
     });
 
-    it("should route the 'test' group to the miscellaneous bucket regardless of sim", () => {
-      expect(getSourcesForTalkybotGroup("test", false)).toEqual(["TEST_EVENTS", "ARTEMIS"]);
-      expect(getSourcesForTalkybotGroup("test", true)).toEqual(["TEST_EVENTS", "ARTEMIS"]);
-    });
-
-    it("should route the 'sim' group to the miscellaneous bucket regardless of sim", () => {
-      expect(getSourcesForTalkybotGroup("sim", false)).toEqual(["TEST_EVENTS", "ARTEMIS"]);
-      expect(getSourcesForTalkybotGroup("sim", true)).toEqual(["TEST_EVENTS", "ARTEMIS"]);
-    });
-
-    it("should route the 'artemis' group to the miscellaneous bucket regardless of sim", () => {
-      expect(getSourcesForTalkybotGroup("artemis", false)).toEqual(["TEST_EVENTS", "ARTEMIS"]);
-      expect(getSourcesForTalkybotGroup("artemis", true)).toEqual(["TEST_EVENTS", "ARTEMIS"]);
-    });
-
-    it("should route unknown group slugs to the miscellaneous bucket rather than dropping them", () => {
-      expect(getSourcesForTalkybotGroup("some-future-group", false)).toEqual([
-        "TEST_EVENTS",
-        "ARTEMIS",
-      ]);
-      expect(getSourcesForTalkybotGroup("some-future-group", true)).toEqual([
-        "TEST_EVENTS",
-        "ARTEMIS",
-      ]);
-    });
+    it.each(["test", "artemis", "some-future-group"])(
+      "should route %s simulations to Test Events and Artemis and missions to Artemis only",
+      (group) => {
+        expect(getSourcesForTalkybotGroup(group, true)).toEqual(["TEST_EVENTS", "ARTEMIS"]);
+        expect(getSourcesForTalkybotGroup(group, false)).toEqual(["ARTEMIS"]);
+      }
+    );
   });
 });
