@@ -234,17 +234,24 @@
 }
 
 .channelDropdownMenu {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  z-index: 100;
   background-color: var(--grey);
   border: 1px solid var(--lightest-grey);
   border-radius: var(--radius);
+  padding: 0;
   width: max-content;
-  max-height: 200px;
+  max-width: calc(100vw - 8px);
+  max-height: min(200px, calc(50dvh - 12px));
   overflow-y: auto;
-  margin-top: 2px;
+  overscroll-behavior: contain;
+}
+
+@supports (position-area: block-end) {
+  .channelDropdownMenu {
+    inset: auto;
+    margin: 2px 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+  }
 }
 
 .channelDropdownItem {
@@ -267,11 +274,6 @@
 .channelDropdownItem input[type="checkbox"] {
   cursor: pointer;
   accent-color: var(--lightest-grey);
-}
-
-.channelDropdownItem label {
-  cursor: pointer;
-  flex: 1;
 }
 
 /* Typing ellipsis animation for utterances being captured */
