@@ -10,7 +10,7 @@
  */
 
 import censorFullWords from "utils/censorFullWords";
-import { getSourcesForTalkybotGroup } from "utils/sourceDataTypeMap";
+import { getSourcesForTalkybotGroup, TALKYBOT_SIM_FLAGS_BY_SOURCE } from "utils/sourceDataTypeMap";
 
 /**
  * Base URL of the Talkybot server the browser connects to directly. Baked in at
@@ -37,16 +37,17 @@ export const getTalkybotSetupError = (pageUrl: string): string | null => {
   return null;
 };
 
-/** Load both simulation buckets using the browser's real Talkybot session. */
+/** Load the transcript for each sim flag the selected source uses. */
 export const fetchTalkybotTranscript = async (
   date: string,
+  source: Source,
   signal?: AbortSignal
 ): Promise<TbAudioFileNative[]> => {
   const baseUrl = getTalkybotBaseUrl();
   if (!baseUrl) throw new Error("Talkybot URL is not configured");
 
   const buckets = await Promise.all(
-    [false, true].map(async (sim) => {
+    TALKYBOT_SIM_FLAGS_BY_SOURCE[source].map(async (sim) => {
       const response = await fetch(`${baseUrl}/api/v1/transcript/${date}?sim=${sim}`, {
         credentials: "include",
         redirect: "error",
@@ -111,15 +112,13 @@ export const toTbAudioFileConverted = (af: TbAudioFileNative): TbAudioFileConver
 /**
  * Keep only the audio files that route to the given CODA source. A file is included
  * if any of its channel groups resolves (together with the channel's sim flag) to a
- * set of sources containing `source`. Files with no group info are included
- * (backward compatible). Notably sim-ISS resolves to no sources and is dropped.
- * See getSourcesForTalkybotGroup in utils/sourceDataTypeMap.ts.
+ * set of sources containing `source`. Ungrouped files match by sim flag alone.
  */
 export const filterAudioFilesForSource = (
   files: TbAudioFileConverted[],
   source: Source
 ): TbAudioFileConverted[] =>
   files.filter((af) => {
-    if (af.groups.length === 0) return true;
+    if (af.groups.length === 0) return TALKYBOT_SIM_FLAGS_BY_SOURCE[source].includes(af.sim);
     return af.groups.some((g) => getSourcesForTalkybotGroup(g.slug, af.sim).includes(source));
   });
