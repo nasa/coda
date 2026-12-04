@@ -1,6 +1,7 @@
 import { request as httpRequest } from "node:http";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { Agent, request as httpsRequest } from "node:https";
+import type { Duplex } from "node:stream";
 import { rootCertificates } from "node:tls";
 import type { Plugin } from "vite";
 
@@ -24,6 +25,7 @@ const protectedApi = (path: string): boolean =>
     "/api/v1/restricted",
     "/api/v1/profile",
     "/api/v1/log/from-client",
+    "/api/v1/socketio",
   ].some((prefix) => path.startsWith(prefix));
 
 /** Supply nginx's shared-auth check and trusted JWT header during Vite development. */
@@ -48,6 +50,22 @@ export const sharedAuthPlugin = (options: SharedAuthOptions): Plugin => ({
     if (!proxies || !api || typeof api === "string") {
       throw new Error("Shared auth requires the /api/v1 Vite proxy configuration.");
     }
+
+    const verifySharedAuth = (cookie: string): Promise<IncomingMessage> =>
+      new Promise<IncomingMessage>((done, reject) => {
+        const request = secure ? httpsRequest : httpRequest;
+        const outgoing = request(
+          new URL("/oauth2/auth", authOrigin),
+          { headers: { Cookie: cookie }, agent: secure ? agent : undefined },
+          (response) => {
+            response.resume();
+            done(response);
+          }
+        );
+        outgoing.on("error", reject);
+        outgoing.setTimeout(10000, () => outgoing.destroy(new Error("Shared auth timed out")));
+        outgoing.end();
+      });
 
     // Let Vite proxy the OAuth redirects, userinfo, and cookies normally.
     proxies["/oauth2/"] = {
@@ -80,11 +98,17 @@ export const sharedAuthPlugin = (options: SharedAuthOptions): Plugin => ({
           upstream.headers["set-cookie"] = [...(upstream.headers["set-cookie"] || []), ...cookies];
         }
       });
-      // WebSocket upgrades bypass HTTP middleware; never trust their supplied identity headers.
-      proxy.on("proxyReqWs", (outgoing: ClientRequest) => {
+      // Strip any client-supplied identity headers on WebSocket upgrades, then forward only
+      // the validated token injected by the upgrade auth check below.
+      proxy.on("proxyReqWs", (outgoing: ClientRequest, req: IncomingMessage) => {
         for (const name of outgoing.getHeaderNames()) {
           if (isIdentityHeader(name)) outgoing.removeHeader(name);
         }
+        const token = req.headers["x-access-token"];
+        if (typeof token === "string" && token) {
+          outgoing.setHeader("X-Access-Token", token);
+        }
+        outgoing.setHeader("X-Real-IP", req.socket.remoteAddress || "");
       });
     };
 
@@ -109,20 +133,7 @@ export const sharedAuthPlugin = (options: SharedAuthOptions): Plugin => ({
       }
 
       const authenticate = async (): Promise<void> => {
-        const auth = await new Promise<IncomingMessage>((done, reject) => {
-          const request = secure ? httpsRequest : httpRequest;
-          const outgoing = request(
-            new URL("/oauth2/auth", authOrigin),
-            { headers: { Cookie: req.headers.cookie || "" }, agent: secure ? agent : undefined },
-            (response) => {
-              response.resume();
-              done(response);
-            }
-          );
-          outgoing.on("error", reject);
-          outgoing.setTimeout(10000, () => outgoing.destroy(new Error("Shared auth timed out")));
-          outgoing.end();
-        });
+        const auth = await verifySharedAuth(req.headers.cookie || "");
         const cookies = auth.headers["set-cookie"];
         if (cookies) res.setHeader("Set-Cookie", cookies);
         res.setHeader("Cache-Control", "no-store");
@@ -161,5 +172,60 @@ export const sharedAuthPlugin = (options: SharedAuthOptions): Plugin => ({
         res.end("Shared authentication is unavailable. Please retry.");
       });
     });
+
+    // Authenticate Socket.IO WebSocket upgrades after Vite attaches its proxy upgrade listener.
+    return () => {
+      const httpServer = server.httpServer;
+      if (!httpServer) return;
+      const existingUpgradeListeners = httpServer.listeners("upgrade") as Array<
+        (req: IncomingMessage, socket: Duplex, head: Buffer) => void
+      >;
+      httpServer.removeAllListeners("upgrade");
+      httpServer.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+        const path = new URL(req.url || "/", origin).pathname;
+        if (!path.startsWith("/api/v1/socketio")) {
+          for (const listener of existingUpgradeListeners) {
+            listener.call(httpServer, req, socket, head);
+          }
+          return;
+        }
+
+        for (const name of Object.keys(req.headers)) {
+          if (isIdentityHeader(name)) delete req.headers[name];
+        }
+
+        void verifySharedAuth(req.headers.cookie || "")
+          .then((auth) => {
+            if (socket.destroyed) return;
+            if (auth.statusCode === 401) {
+              socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+              return;
+            }
+            if (auth.statusCode === 403) {
+              socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+              return;
+            }
+            const token = auth.headers["x-auth-request-access-token"];
+            if (
+              !auth.statusCode ||
+              auth.statusCode < 200 ||
+              auth.statusCode >= 300 ||
+              typeof token !== "string" ||
+              !token
+            ) {
+              socket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+              return;
+            }
+            req.headers["x-access-token"] = token;
+            for (const listener of existingUpgradeListeners) {
+              listener.call(httpServer, req, socket, head);
+            }
+          })
+          .catch(() => {
+            if (socket.destroyed) return;
+            socket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+          });
+      });
+    };
   },
 });

@@ -217,15 +217,27 @@ describe("Vite shared-auth gateway", () => {
     await hmr.text();
   });
 
-  it.each([
-    "/api/v1/health",
-    "/api/v1/external/comm-overrides",
-    "/api/v1/db/ephemeris/recent",
-    "/api/v1/socketio?EIO=4&transport=polling",
-  ])("leaves the public endpoint %s available without forwarding a supplied JWT", async (path) => {
-    const response = await fetch(baseUrl + path, { headers: { "X-Access-Token": "spoofed" } });
-    expect((await response.json()).token).toBeNull();
-    expect(authCalls).toEqual([]);
+  it.each(["/api/v1/health", "/api/v1/external/comm-overrides", "/api/v1/db/ephemeris/recent"])(
+    "leaves the public endpoint %s available without forwarding a supplied JWT",
+    async (path) => {
+      const response = await fetch(baseUrl + path, { headers: { "X-Access-Token": "spoofed" } });
+      expect((await response.json()).token).toBeNull();
+      expect(authCalls).toEqual([]);
+    }
+  );
+
+  it("redirects unauthenticated HTTP requests to /api/v1/socketio", async () => {
+    const path = "/api/v1/socketio?EIO=4&transport=polling";
+    const response = await fetch(baseUrl + path, {
+      headers: { "X-Access-Token": "spoofed" },
+      redirect: "manual",
+    });
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe(
+      `/oauth2/sign_in?rd=${encodeURIComponent(localOrigin + path)}`
+    );
+    expect(apiCalls).toBe(0);
+    await response.text();
   });
 
   it("provides the login page and same-origin userinfo used by the popup helper", async () => {
@@ -236,17 +248,39 @@ describe("Vite shared-auth gateway", () => {
     expect(await userinfo.json()).toEqual({ email: "real-user@nasa.gov" });
   });
 
-  it("keeps Coda's websocket proxy working without forwarding browser identity headers", async () => {
+  it("rejects unauthenticated websocket upgrades to /api/v1/socketio even with spoofed headers", async () => {
     const client = new WebSocket(`${baseUrl.replace("http:", "ws:")}/api/v1/socketio`, {
       headers: { "X-Access-Token": "spoofed" },
+    });
+    const statusCode = await new Promise<number>((done, reject) => {
+      client.once("unexpected-response", (_req, res) => done(res.statusCode ?? 0));
+      client.once("open", () => reject(new Error("WebSocket should not have connected")));
+      client.once("error", () => {});
+    });
+    client.terminate();
+    expect(statusCode).toBe(401);
+    expect(authCalls).toHaveLength(1);
+    expect(authCalls[0].path).toBe("/oauth2/auth");
+  });
+
+  it("authenticates websocket upgrades to /api/v1/socketio and replaces spoofed identity headers", async () => {
+    const client = new WebSocket(`${baseUrl.replace("http:", "ws:")}/api/v1/socketio`, {
+      headers: { Cookie: "EMSS_SESSION=valid", "X-Access-Token": "spoofed" },
     });
     try {
       const message = await new Promise<string>((done, reject) => {
         client.once("message", (data) => done(data.toString()));
         client.once("error", reject);
       });
-      expect(JSON.parse(message)).toEqual({ token: null });
-      expect(authCalls).toEqual([]);
+      expect(JSON.parse(message)).toEqual({ token });
+      expect(authCalls).toEqual([
+        {
+          path: "/oauth2/auth",
+          cookie: "EMSS_SESSION=valid",
+          token: undefined,
+          redirect: undefined,
+        },
+      ]);
     } finally {
       await new Promise<void>((done) => {
         client.once("close", () => done());

@@ -4,7 +4,10 @@ import isEqual from "lodash/isEqual";
 import { globalValues, getSocketIO } from "./global";
 import { dataFetchConfigs, getSourceDateDataType, ALL_DATES_KEY } from "./dataRetrievalScheduler";
 import { isDataTypeValidForSourceAndDate } from "utils/sourceDataTypeMap";
+import type { Request } from "express";
 import type { DefaultEventsMap, Socket } from "socket.io";
+import { getUser } from "packages/getUser";
+import { isSuperuser } from "utils/user";
 import { ConsoleLogger } from "../../utils/logging/consoleLogger";
 import { findRestrictedAccessesForUser } from "./routes/db/accessGrants";
 
@@ -91,6 +94,17 @@ export const setupSocketIO = (): void => {
   const visitorsData: VisitorData[] = globalValues.serverSocketStatus.visitorsData;
   const io = getSocketIO();
 
+  // Require an authenticated user on every Socket.IO connection
+  io.use((socket, next) => {
+    const user = getUser(socket.request as Request);
+    if (user instanceof Error) {
+      ConsoleLogger.warn(`SocketIO - connection rejected for unauthenticated socket ${socket.id}`);
+      next(new Error("Unauthorized: Authentication required"));
+      return;
+    }
+    next();
+  });
+
   // Listen for connection events
   io.on(
     "connection",
@@ -171,6 +185,16 @@ export const setupSocketIO = (): void => {
 
       socket.on("joinInspector", () => {
         try {
+          const user = getUser(socket.request as Request);
+          if (user instanceof Error || !isSuperuser(user)) {
+            ConsoleLogger.warn(
+              `SocketIO - joinInspector rejected for socket ${socket.id} (${
+                user instanceof Error ? "unauthenticated" : user.display_name
+              })`
+            );
+            return;
+          }
+
           socket.join(INSPECTOR_ROOM);
           // Send all inspector updates on join - each admin page listens only to what it needs
           socket.emit("fetchInspectorUpdate", buildFetchInspectorUpdate());
