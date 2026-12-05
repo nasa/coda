@@ -1,19 +1,14 @@
 import { FunctionComponent, useEffect, useState, useRef } from "react";
 import { Link, useNavigate } from "react-router";
-import { io } from "socket.io-client";
-import type { Socket } from "socket.io-client";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import duration from "dayjs/plugin/duration";
-import { getCurrentUser } from "packages/getCurrentUser";
-import { isSuperuser } from "utils/user";
+import { connectInspectorSocket } from "./inspectorSocket";
 import adminCommon from "./adminCommon.module.css";
 import styles from "./ephemeris.module.css";
 
 dayjs.extend(relativeTime);
 dayjs.extend(duration);
-
-const SOCKET_PATH = "/api/v1/socketio";
 
 const AdminEphemeris: FunctionComponent = () => {
   const navigate = useNavigate();
@@ -48,62 +43,24 @@ const AdminEphemeris: FunctionComponent = () => {
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState<number>(Date.now());
   const [isTriggering, setIsTriggering] = useState(false);
-  const socketRef = useRef<Socket<ServerToClientEvents, ClientToServerEvents> | null>(null);
 
   // Authorization check and socket connection
   useEffect(() => {
-    (async () => {
-      const user = await getCurrentUser();
-      if (user instanceof Error || !isSuperuser(user)) {
-        navigate("/");
-        return;
-      }
-
-      setConnectionStatus("connecting");
-      setConnectionError(null);
-
-      const socketUrl = window.location.origin;
-      const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(socketUrl, {
-        transports: ["websocket"],
-        upgrade: true,
-        path: SOCKET_PATH,
-      });
-      socketRef.current = socket;
-
-      const handleSpacetrackInspectorUpdate = (payload: SpaceTrackTrackerDataUpdate) => {
-        setSpacetrackStatus(payload?.status ?? null);
-        setLastUpdatedAt(payload?.updatedAt ?? null);
-        setConnectionStatus("connected");
-        setConnectionError(null);
-        setIsTriggering(false);
-      };
-
-      socket.on("connect", () => {
-        setConnectionStatus("connected");
-        socket.emit("joinInspector");
-      });
-
-      socket.on("disconnect", () => {
-        setConnectionStatus("disconnected");
-      });
-
-      socket.on("connect_error", (error) => {
-        setConnectionStatus("failed");
-        setConnectionError(error?.message ?? "Socket connection error");
-      });
-
-      socket.on("spacetrackInspectorUpdate", handleSpacetrackInspectorUpdate);
-
-      return () => {
-        socket.emit("leaveInspector");
-        socket.off("spacetrackInspectorUpdate", handleSpacetrackInspectorUpdate);
-        socket.off("connect");
-        socket.off("disconnect");
-        socket.off("connect_error");
-        socket.disconnect();
-        socketRef.current = null;
-      };
-    })();
+    return connectInspectorSocket({
+      onConnectionStatusChange: setConnectionStatus,
+      onConnectionError: setConnectionError,
+      onUnauthorized: () => navigate("/"),
+      registerListeners: (socket, isActive) => {
+        socket.on("spacetrackInspectorUpdate", (payload: SpaceTrackTrackerDataUpdate) => {
+          if (!isActive()) return;
+          setSpacetrackStatus(payload?.status ?? null);
+          setLastUpdatedAt(payload?.updatedAt ?? null);
+          setConnectionStatus("connected");
+          setConnectionError(null);
+          setIsTriggering(false);
+        });
+      },
+    });
   }, [navigate]);
 
   // Update current time for duration calculations

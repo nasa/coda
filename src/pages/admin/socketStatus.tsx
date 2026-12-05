@@ -2,19 +2,15 @@ import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import isEqual from "lodash/isEqual";
 import uniq from "lodash/uniq";
-import { getCurrentUser } from "packages/getCurrentUser";
 import { fetchJsonWithAuth } from "packages/fetchFns";
-import { FunctionComponent, useEffect, useMemo, useRef, useState } from "react";
+import { FunctionComponent, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { io, Socket } from "socket.io-client";
-import { isSuperuser } from "utils/user";
 import ConsoleLogger from "utils/logging/consoleLogger";
+import { connectInspectorSocket } from "./inspectorSocket";
 import adminCommon from "./adminCommon.module.css";
 import styles from "./socketStatus.module.css";
 
 dayjs.extend(relativeTime);
-
-const SOCKET_PATH = "/api/v1/socketio";
 
 interface SourceData {
   source: string;
@@ -41,7 +37,6 @@ const ServerSocketStatus: FunctionComponent = () => {
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [serverVersion, setServerVersion] = useState<AppVersion | null>(null);
-  const socketRef = useRef<Socket<ServerToClientEvents, ClientToServerEvents> | null>(null);
 
   // Check if a date is within the past 7 days (MTX/HLS playback window)
   const isWithinLiveVideoWindow = (dateString: string): boolean => {
@@ -70,63 +65,23 @@ const ServerSocketStatus: FunctionComponent = () => {
   };
 
   useEffect(() => {
-    let mounted = true;
+    return connectInspectorSocket({
+      onConnectionStatusChange: setConnectionStatus,
+      onConnectionError: setConnectionError,
+      onUnauthorized: () => navigate("/"),
+      registerListeners: (socket, isActive) => {
+        socket.on("version", (version: AppVersion) => {
+          if (!isActive()) return;
+          setServerVersion(version);
+        });
 
-    (async () => {
-      const user = await getCurrentUser();
-      if (!mounted) return;
-
-      if (user instanceof Error || !isSuperuser(user)) {
-        navigate("/");
-        return;
-      }
-
-      // Initialize socket connection
-      const socketUrl = window.location.origin;
-      const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(socketUrl, {
-        transports: ["websocket"],
-        upgrade: true,
-        path: SOCKET_PATH,
-      });
-      socketRef.current = socket;
-
-      socket.on("connect", () => {
-        if (!mounted) return;
-        setConnectionStatus("connected");
-        socket.emit("joinInspector");
-      });
-
-      socket.on("version", (version: AppVersion) => {
-        if (!mounted) return;
-        setServerVersion(version);
-      });
-
-      socket.on("disconnect", () => {
-        if (!mounted) return;
-        setConnectionStatus("disconnected");
-      });
-
-      socket.on("connect_error", (error) => {
-        if (!mounted) return;
-        setConnectionStatus("failed");
-        setConnectionError(error?.message ?? "Socket connection error");
-      });
-
-      socket.on("visitorInspectorUpdate", (update: VisitorInspectorUpdate) => {
-        if (!mounted) return;
-        setVisitorsData(update.visitorsData);
-        setLastUpdatedAt(update.updatedAt);
-      });
-    })();
-
-    return () => {
-      mounted = false;
-      if (socketRef.current) {
-        socketRef.current.emit("leaveInspector");
-        socketRef.current.disconnect();
-        socketRef.current = null;
-      }
-    };
+        socket.on("visitorInspectorUpdate", (update: VisitorInspectorUpdate) => {
+          if (!isActive()) return;
+          setVisitorsData(update.visitorsData);
+          setLastUpdatedAt(update.updatedAt);
+        });
+      },
+    });
   }, [navigate]);
 
   // Transform flat visitor data into hierarchical structure: Source -> Date -> Users

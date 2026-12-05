@@ -1,19 +1,15 @@
 import isEqual from "lodash/isEqual";
 import { FunctionComponent, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { io } from "socket.io-client";
-import type { Socket } from "socket.io-client";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
-import { getCurrentUser } from "packages/getCurrentUser";
-import { isSuperuser } from "utils/user";
 import { isDataTypeValidForSourceAndDate } from "utils/sourceDataTypeMap";
+import { connectInspectorSocket } from "./inspectorSocket";
 import adminCommon from "./adminCommon.module.css";
 import styles from "./fetchInspector.module.css";
 
 dayjs.extend(relativeTime);
 
-const SOCKET_PATH = "/api/v1/socketio";
 const HIGHLIGHT_DURATION_MS = 10000;
 const KEY_SEPARATOR = "::";
 const COUNTDOWN_UPDATE_INTERVAL_MS = 1000;
@@ -73,105 +69,77 @@ const AdminFetchStatuses: FunctionComponent = () => {
   const updateTimeoutsRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
-    (async () => {
-      const user = await getCurrentUser();
-      if (user instanceof Error || !isSuperuser(user)) {
-        navigate("/");
-        return;
-      }
+    previousStatusesRef.current = {};
 
-      setConnectionStatus("connecting");
-      setConnectionError(null);
+    const disconnectInspector = connectInspectorSocket({
+      onConnectionStatusChange: setConnectionStatus,
+      onConnectionError: setConnectionError,
+      onUnauthorized: () => navigate("/"),
+      registerListeners: (socket, isActive) => {
+        const handleFetchInspectorUpdate = (payload: FetchInspectorUpdate) => {
+          if (!isActive()) return;
+          const nextStatuses = payload?.fetchTrackersSanitized ?? {};
+          const previous = previousStatusesRef.current ?? {};
+          const updatedEntries: string[] = [];
+
+          Object.entries(nextStatuses).forEach(([source, dateMap]) => {
+            Object.entries(dateMap ?? {}).forEach(([date, typeMap]) => {
+              Object.entries(typeMap ?? {}).forEach(([dataType, status]) => {
+                const key = getStatusKey(source, date, dataType);
+                const previousStatus = previous?.[source]?.[date]?.[dataType];
+                if (!previousStatus || !isEqual(previousStatus, status)) {
+                  updatedEntries.push(key);
+                }
+              });
+            });
+          });
+
+          previousStatusesRef.current = nextStatuses;
+          setStatuses(nextStatuses);
+          setLastUpdatedAt(payload?.updatedAt ?? null);
+          setConnectionStatus("connected");
+          setConnectionError(null);
+
+          if (updatedEntries.length > 0) {
+            setRecentlyUpdated((prev) => {
+              const next = { ...prev };
+              updatedEntries.forEach((key) => {
+                // Clear any existing timeout for this key
+                if (updateTimeoutsRef.current[key]) {
+                  window.clearTimeout(updateTimeoutsRef.current[key]);
+                }
+
+                // Set the update marker
+                next[key] = Date.now();
+
+                // Create new timeout to remove the marker
+                updateTimeoutsRef.current[key] = window.setTimeout(() => {
+                  setRecentlyUpdated((current) => {
+                    const { [key]: _, ...rest } = current;
+                    return rest;
+                  });
+                  delete updateTimeoutsRef.current[key];
+                }, HIGHLIGHT_DURATION_MS);
+              });
+              return next;
+            });
+          }
+        };
+
+        socket.on("fetchInspectorUpdate", handleFetchInspectorUpdate);
+      },
+    });
+
+    return () => {
+      disconnectInspector();
       previousStatusesRef.current = {};
 
-      const socketUrl = window.location.origin;
-      const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(socketUrl, {
-        transports: ["websocket"],
-        upgrade: true,
-        path: SOCKET_PATH,
+      // Clear all pending timeouts
+      Object.values(updateTimeoutsRef.current).forEach((timeoutId) => {
+        window.clearTimeout(timeoutId);
       });
-
-      const handleFetchInspectorUpdate = (payload: FetchInspectorUpdate) => {
-        const nextStatuses = payload?.fetchTrackersSanitized ?? {};
-        const previous = previousStatusesRef.current ?? {};
-        const updatedEntries: string[] = [];
-
-        Object.entries(nextStatuses).forEach(([source, dateMap]) => {
-          Object.entries(dateMap ?? {}).forEach(([date, typeMap]) => {
-            Object.entries(typeMap ?? {}).forEach(([dataType, status]) => {
-              const key = getStatusKey(source, date, dataType);
-              const previousStatus = previous?.[source]?.[date]?.[dataType];
-              if (!previousStatus || !isEqual(previousStatus, status)) {
-                updatedEntries.push(key);
-              }
-            });
-          });
-        });
-
-        previousStatusesRef.current = nextStatuses;
-        setStatuses(nextStatuses);
-        setLastUpdatedAt(payload?.updatedAt ?? null);
-        setConnectionStatus("connected");
-        setConnectionError(null);
-
-        if (updatedEntries.length > 0) {
-          setRecentlyUpdated((prev) => {
-            const next = { ...prev };
-            updatedEntries.forEach((key) => {
-              // Clear any existing timeout for this key
-              if (updateTimeoutsRef.current[key]) {
-                window.clearTimeout(updateTimeoutsRef.current[key]);
-              }
-
-              // Set the update marker
-              next[key] = Date.now();
-
-              // Create new timeout to remove the marker
-              updateTimeoutsRef.current[key] = window.setTimeout(() => {
-                setRecentlyUpdated((current) => {
-                  const { [key]: _, ...rest } = current;
-                  return rest;
-                });
-                delete updateTimeoutsRef.current[key];
-              }, HIGHLIGHT_DURATION_MS);
-            });
-            return next;
-          });
-        }
-      };
-
-      socket.on("connect", () => {
-        setConnectionStatus("connected");
-        socket.emit("joinInspector");
-      });
-
-      socket.on("disconnect", () => {
-        setConnectionStatus("disconnected");
-      });
-
-      socket.on("connect_error", (error) => {
-        setConnectionStatus("failed");
-        setConnectionError(error?.message ?? "Socket connection error");
-      });
-
-      socket.on("fetchInspectorUpdate", handleFetchInspectorUpdate);
-
-      return () => {
-        socket.emit("leaveInspector");
-        socket.off("fetchInspectorUpdate", handleFetchInspectorUpdate);
-        socket.off("connect");
-        socket.off("disconnect");
-        socket.off("connect_error");
-        socket.disconnect();
-        previousStatusesRef.current = {};
-
-        // Clear all pending timeouts
-        Object.values(updateTimeoutsRef.current).forEach((timeoutId) => {
-          window.clearTimeout(timeoutId);
-        });
-        updateTimeoutsRef.current = {};
-      };
-    })();
+      updateTimeoutsRef.current = {};
+    };
   }, [navigate]);
 
   useEffect(() => {

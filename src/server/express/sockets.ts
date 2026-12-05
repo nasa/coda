@@ -3,7 +3,7 @@ import find from "lodash/find";
 import isEqual from "lodash/isEqual";
 import { globalValues, getSocketIO } from "./global";
 import { dataFetchConfigs, getSourceDateDataType, ALL_DATES_KEY } from "./dataRetrievalScheduler";
-import { isDataTypeValidForSourceAndDate } from "utils/sourceDataTypeMap";
+import { isDataTypeValidForSourceAndDate, SOURCE_DATA_TYPE_MAP } from "utils/sourceDataTypeMap";
 import type { Request } from "express";
 import type { DefaultEventsMap, Socket } from "socket.io";
 import { getUser } from "packages/getUser";
@@ -12,6 +12,31 @@ import { ConsoleLogger } from "../../utils/logging/consoleLogger";
 import { findRestrictedAccessesForUser } from "./routes/db/accessGrants";
 
 export const INSPECTOR_ROOM = "inspectorRoom";
+
+const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Socket.IO room for a source and viewing date. The prefix prevents collisions with
+ * INSPECTOR_ROOM or any socket id room.
+ */
+export const viewingRoomName = (source: Source, dateViewing: string): string =>
+  `view:${source}:${dateViewing}`;
+
+const isValidSource = (source: unknown): source is Source =>
+  typeof source === "string" && Object.prototype.hasOwnProperty.call(SOURCE_DATA_TYPE_MAP, source);
+
+const isValidDateViewing = (dateViewing: unknown): dateViewing is string => {
+  if (typeof dateViewing !== "string" || !ISO_DATE_PATTERN.test(dateViewing)) {
+    return false;
+  }
+  const [year, month, day] = dateViewing.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
+};
 
 const sanitizeServerFetchTrackers = (
   statuses: FetchTrackers
@@ -96,13 +121,20 @@ export const setupSocketIO = (): void => {
 
   // Require an authenticated user on every Socket.IO connection
   io.use((socket, next) => {
-    const user = getUser(socket.request as Request);
-    if (user instanceof Error) {
-      ConsoleLogger.warn(`SocketIO - connection rejected for unauthenticated socket ${socket.id}`);
+    try {
+      const user = getUser(socket.request as Request);
+      if (user instanceof Error) {
+        ConsoleLogger.warn(
+          `SocketIO - connection rejected for unauthenticated socket ${socket.id}`
+        );
+        next(new Error("Unauthorized: Authentication required"));
+        return;
+      }
+      next();
+    } catch (error) {
+      ConsoleLogger.error(`SocketIO - connection auth error for socket ${socket.id}:`, error);
       next(new Error("Unauthorized: Authentication required"));
-      return;
     }
-    next();
   });
 
   // Listen for connection events
@@ -116,6 +148,28 @@ export const setupSocketIO = (): void => {
 
       socket.on("visitorJoin", (visitorData: VisitorData) => {
         try {
+          if (
+            !visitorData ||
+            typeof visitorData !== "object" ||
+            !isValidSource(visitorData.source) ||
+            !isValidDateViewing(visitorData.dateViewing)
+          ) {
+            ConsoleLogger.warn(
+              `SocketIO - visitorJoin rejected invalid source/dateViewing (${JSON.stringify(
+                visitorData?.source
+              )}, ${JSON.stringify(visitorData?.dateViewing)}) for socket ${socket.id}`
+            );
+            return;
+          }
+
+          const authenticatedUser = getUser(socket.request as Request);
+          if (authenticatedUser instanceof Error) {
+            ConsoleLogger.warn(
+              `SocketIO - visitorJoin rejected for unauthenticated socket ${socket.id}`
+            );
+            return;
+          }
+
           // check app version and git commit
           if (
             globalValues.appVersion &&
@@ -128,29 +182,45 @@ export const setupSocketIO = (): void => {
             );
           }
 
-          // join the new visitor to the room named the date they are viewing
-          ConsoleLogger.debug(
-            `New Client: Joining room ${visitorData.source}_${visitorData.dateViewing}`
-          );
-          socket.join(`${visitorData.source}_${visitorData.dateViewing}`);
+          const existingVisitor = find(visitorsData, { socketId: socket.id });
+          const nextRoom = viewingRoomName(visitorData.source, visitorData.dateViewing);
+          if (existingVisitor) {
+            const previousRoom = viewingRoomName(
+              existingVisitor.source,
+              existingVisitor.dateViewing
+            );
+            if (previousRoom !== nextRoom) {
+              socket.leave(previousRoom);
+            }
+          }
 
-          // set this visitor's information on the server's global
-          // remove this socket from tracking list if it exists and push the new one
+          // join the new visitor to the room named the source and date they are viewing
+          ConsoleLogger.debug(`New Client: Joining room ${nextRoom}`);
+          socket.join(nextRoom);
+
+          // Key tracking by server-owned socket.id and authenticated user so clients cannot
+          // evict or impersonate other sessions.
           remove(visitorsData, (item) => {
-            return item.socketId === visitorData.socketId;
+            return item.socketId === socket.id;
           });
-          // Initialize liveVideoEnabled to true for new visitors
-          visitorsData.push({ ...visitorData, liveVideoEnabled: true, restrictedAccesses: [] });
+          const trackedVisitor: VisitorData = {
+            ...visitorData,
+            socketId: socket.id,
+            user: authenticatedUser,
+            liveVideoEnabled: true,
+            restrictedAccesses: [],
+          };
+          visitorsData.push(trackedVisitor);
 
           // Compute restricted-override eligibility (auid-gated MediaOverride rows for this source+date)
           // and update the visitor record + emit fresh inspector update once available.
           findRestrictedAccessesForUser(
-            visitorData.user,
-            visitorData.source,
-            visitorData.dateViewing
+            trackedVisitor.user,
+            trackedVisitor.source,
+            trackedVisitor.dateViewing
           )
             .then((accesses) => {
-              const tracked = find(visitorsData, { socketId: visitorData.socketId });
+              const tracked = find(visitorsData, { socketId: socket.id });
               if (tracked) {
                 tracked.restrictedAccesses = accesses;
                 if (accesses.length > 0) {
@@ -169,7 +239,7 @@ export const setupSocketIO = (): void => {
           // if caches are missed in these calls, they are filled
           fetchAndEmitAllData({
             socket,
-            visitorData,
+            visitorData: trackedVisitor,
           });
 
           // emit visitor count to all clients
@@ -183,7 +253,10 @@ export const setupSocketIO = (): void => {
         }
       });
 
-      socket.on("joinInspector", () => {
+      socket.on("joinInspector", (acknowledge?: unknown) => {
+        const reply = (authorized: boolean) => {
+          if (typeof acknowledge === "function") acknowledge(authorized);
+        };
         try {
           const user = getUser(socket.request as Request);
           if (user instanceof Error || !isSuperuser(user)) {
@@ -192,10 +265,12 @@ export const setupSocketIO = (): void => {
                 user instanceof Error ? "unauthenticated" : user.display_name
               })`
             );
+            reply(false);
             return;
           }
 
           socket.join(INSPECTOR_ROOM);
+          reply(true);
           // Send all inspector updates on join - each admin page listens only to what it needs
           socket.emit("fetchInspectorUpdate", buildFetchInspectorUpdate());
           socket.emit("spacetrackInspectorUpdate", {
@@ -205,6 +280,7 @@ export const setupSocketIO = (): void => {
           socket.emit("visitorInspectorUpdate", buildVisitorInspectorUpdate());
         } catch (error) {
           ConsoleLogger.error("SocketIO - joinInspector: ", error);
+          reply(false);
         }
       });
 
@@ -230,8 +306,12 @@ export const setupSocketIO = (): void => {
           // remove the source/day from the server data refresh timeouts object if no more visitors are viewing it
           updateServerFetchTrackers();
 
-          // remove the visitor from the room named the date they are viewing
-          socket.leave(`${visitorBeingRemoved?.source}_${visitorBeingRemoved?.dateViewing}`);
+          // remove the visitor from the room named the source and date they were viewing
+          if (visitorBeingRemoved) {
+            socket.leave(
+              viewingRoomName(visitorBeingRemoved.source, visitorBeingRemoved.dateViewing)
+            );
+          }
 
           const statusFromServer = getStatusFromServer();
           // emit visitor count to all clients
@@ -273,7 +353,7 @@ export const emitDataUpdate = ({
   dataDate: string;
   dataUpdate: DataUpdate;
 }): void => {
-  getSocketIO().to(`${source}_${dataDate}`).emit("dataUpdate", dataUpdate);
+  getSocketIO().to(viewingRoomName(source, dataDate)).emit("dataUpdate", dataUpdate);
 };
 
 /**
@@ -296,7 +376,7 @@ export const emitDataUpdateToSource = ({
   // Emit to all rooms for this source
   const io = getSocketIO();
   uniqueDates.forEach((date) => {
-    io.to(`${source}_${date}`).emit("dataUpdate", dataUpdate);
+    io.to(viewingRoomName(source, date)).emit("dataUpdate", dataUpdate);
   });
 
   ConsoleLogger.debug(
