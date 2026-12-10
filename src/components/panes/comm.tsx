@@ -385,6 +385,7 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
 
   // Per-channel audio element refs: channel name → HTMLAudioElement
   const channelAudioRefs = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const utterancesContainerRef = useRef<HTMLDivElement>(null);
   const activeUtteranceRef = useRef<HTMLDivElement>(null);
   const lastProcessedMetadataRef = useRef<FetchMetadata | null>(null);
 
@@ -551,18 +552,28 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
     return activeUtterance.secs;
   }, [appSeconds, filteredUtterances]);
 
-  // Scroll to the active utterance when scroll lock is enabled, but only when
-  // the active utterance changes — not on every clock tick.
+  // Keep the whole active utterance visible as incoming text grows or the pane
+  // resizes, without scrolling on every clock tick.
   useEffect(() => {
-    if (
-      !paneStateData.lockScroll ||
-      activeUtteranceRef.current === null ||
-      activeUtteranceSecs <= 0
-    ) {
+    const activeUtterance = activeUtteranceRef.current;
+    const container = utterancesContainerRef.current;
+    if (!paneStateData.lockScroll || !activeUtterance || !container || activeUtteranceSecs <= 0) {
       return;
     }
 
-    activeUtteranceRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const scrollToUtterance = () => {
+      activeUtterance.scrollIntoView({
+        behavior: "smooth",
+        // If the utterance cannot fit, keep its beginning available to read.
+        block: activeUtterance.offsetHeight > container.clientHeight ? "start" : "nearest",
+      });
+    };
+
+    scrollToUtterance();
+    const resizeObserver = new ResizeObserver(scrollToUtterance);
+    resizeObserver.observe(activeUtterance);
+    resizeObserver.observe(container);
+    return () => resizeObserver.disconnect();
   }, [activeUtteranceSecs, paneStateData.lockScroll]);
 
   // Set initial help state based on audio file presence when metadata loads
@@ -717,7 +728,7 @@ const CommPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInstanceI
           />
         ))}
       </div>
-      <div className={styles.utterancesContainer}>
+      <div className={styles.utterancesContainer} ref={utterancesContainerRef}>
         <div>{filteredUtterances.map((utterance, idx) => displayUtterance(utterance, idx))}</div>
       </div>
       <HelpOverlay
