@@ -79,6 +79,7 @@ REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `
 - **Redux** uses `useAppSelector` / `useAppDispatch` wrappers — ESLint enforces this; bare `useSelector`/`useDispatch` imports are forbidden.
 - **Lodash**: import specific functions only (`import sortBy from "lodash/sortBy"`), not the full package.
 - **CSS Modules** for all component styling; Stylelint enforces CSS module best practices.
+- **Sources** (`src/typings/consts.d.ts`, `src/utils/consts.ts`, `src/utils/sourceDataTypeMap.ts`): `ISS` (`s=0`, `DL*_ISS`), `TEST_EVENTS` (`s=1`, `DL*_TE`), `NBL` (`s=2`, `DL*_TE`), `ARTEMIS` (`s=3`, `DL*_ART`), and `ORION` (`s=4`, displayed as "Orion Simulator", `DL1_ORI`–`DL8_ORI`). `ORION` uses Imagery Online collection `2412477` (no content / no photos; enables `videos`, `mtxvideo`, and `talkybot` with `sim: true` only for non-ISS channel groups).
 
 ### Build Config Files
 

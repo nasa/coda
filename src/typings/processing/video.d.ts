@@ -63,4 +63,12 @@ type MTXHlsEndpointName =
   | "DL5_ART"
   | "DL6_ART"
   | "DL7_ART"
-  | "DL8_ART";
+  | "DL8_ART"
+  | "DL1_ORI"
+  | "DL2_ORI"
+  | "DL3_ORI"
+  | "DL4_ORI"
+  | "DL5_ORI"
+  | "DL6_ORI"
+  | "DL7_ORI"
+  | "DL8_ORI";

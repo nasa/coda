@@ -39,6 +39,30 @@ describe("mediaMtx-hls", () => {
       expect(result[1].secondsAvailable).toBe(900);
     });
 
+    it("should fetch HLS endpoints for Orion Simulator source suffix", async () => {
+      const mockPathsResponse = {
+        items: [
+          { name: "DL1_ORI", ready: true },
+          { name: "DL2_ORI", ready: true },
+          { name: "DL1_ISS", ready: true },
+          { name: "DL1_TE", ready: true },
+          { name: "DL1_ART", ready: true },
+        ],
+      };
+
+      (global.fetch as Mock).mockResolvedValueOnce({
+        json: async () => mockPathsResponse,
+      });
+
+      const result = await fetchMTXHlsEndpoints({ sourceSuffix: "ORI" });
+
+      expect(result).toHaveLength(2);
+      expect(result[0].name).toBe("DL1_ORI");
+      expect(result[1].name).toBe("DL2_ORI");
+      expect(result[0].secondsAvailable).toBe(900);
+      expect(result[1].secondsAvailable).toBe(900);
+    });
+
     it("should filter by source suffix", async () => {
       const mockPathsResponse = {
         items: [

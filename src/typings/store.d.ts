@@ -54,7 +54,7 @@ interface PhotoCollectionFilters {
 type VideosState = {
   videoFiles: VideoFile[];
   mtxPlaybackAvailability: MTXPlaybackAvailability;
-  // string of stream names in the DL1_ISS, DL2_ISS, etc format or DL1_TE (test event), DL2_TE, etc.
+  // string of stream names in the DL1_ISS, DL2_ISS, etc format or DL1_TE (test event), DL2_TE, etc. or DL1_ART (Artemis), DL1_ORI (Orion Simulator), etc.
   mtxHlsEndpoints: MTXHlsEndpoint[];
   metadataIo: FetchMetadata | null;
   metadataMtx: FetchMetadata | null;

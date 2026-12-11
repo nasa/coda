@@ -23,6 +23,10 @@ describe("getSourceSuffix", () => {
     expect(getSourceSuffix("ARTEMIS")).toBe("ART");
   });
 
+  test("returns ORI for ORION source", () => {
+    expect(getSourceSuffix("ORION")).toBe("ORI");
+  });
+
   test("returns TE for TEST_EVENTS source", () => {
     expect(getSourceSuffix("TEST_EVENTS")).toBe("TE");
   });
@@ -105,6 +109,32 @@ describe("hasHlsAvailable", () => {
     );
 
     expect(hasHlsAvailable(mtxHlsEndpoints, 1, "ISS", playhead.date, playhead.appSeconds)).toBe(
+      false
+    );
+  });
+
+  test("uses ORI suffix for ORION source", () => {
+    const now = new Date();
+    const mtxHlsEndpoints: MTXHlsEndpoint[] = [{ name: "DL1_ORI", secondsAvailable: 3600 }];
+    const playhead = createPlayhead(
+      Math.floor(now.getUTCHours() * 3600 + now.getUTCMinutes() * 60 + now.getUTCSeconds()),
+      now.toISOString()
+    );
+
+    expect(hasHlsAvailable(mtxHlsEndpoints, 1, "ORION", playhead.date, playhead.appSeconds)).toBe(
+      true
+    );
+  });
+
+  test("does not match non-ORI endpoints for ORION source", () => {
+    const now = new Date();
+    const mtxHlsEndpoints: MTXHlsEndpoint[] = [{ name: "DL1_TE", secondsAvailable: 3600 }];
+    const playhead = createPlayhead(
+      Math.floor(now.getUTCHours() * 3600 + now.getUTCMinutes() * 60 + now.getUTCSeconds()),
+      now.toISOString()
+    );
+
+    expect(hasHlsAvailable(mtxHlsEndpoints, 1, "ORION", playhead.date, playhead.appSeconds)).toBe(
       false
     );
   });
@@ -231,6 +261,28 @@ describe("calculateChannelAvailability", () => {
     );
 
     expect(result[0]).toBe(true); // channel 0 available via MTX
+    expect(result[1]).toBe(false); // channel 1 not available
+  });
+
+  test("includes HLS availability for ORION source", () => {
+    const now = new Date();
+    const visibleVideos = new Map<string, string[]>();
+    const mtxHlsEndpoints: MTXHlsEndpoint[] = [{ name: "DL1_ORI", secondsAvailable: 3600 }];
+    const nowAppSeconds = Math.floor(
+      now.getUTCHours() * 3600 + now.getUTCMinutes() * 60 + now.getUTCSeconds()
+    );
+
+    const result = calculateChannelAvailability(
+      now.toISOString(),
+      nowAppSeconds,
+      visibleVideos,
+      {},
+      mtxHlsEndpoints,
+      "ORION",
+      true // liveEnabled = true
+    );
+
+    expect(result[0]).toBe(true); // channel 0 available via HLS (DL1_ORI)
     expect(result[1]).toBe(false); // channel 1 not available
   });
 });

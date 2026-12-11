@@ -11,7 +11,7 @@ dayjs.extend(relativeTime);
 
 // Known cache sources (encoded in the folder path) and data types (cacheKey).
 // Kept in sync with dataRetrievalScheduler's cache paths and fetch configs.
-const SOURCES = ["ISS", "TEST_EVENTS", "NBL", "ARTEMIS", "allDates"];
+const SOURCES = ["ISS", "TEST_EVENTS", "NBL", "ARTEMIS", "ORION", "allDates"];
 const DATA_TYPES = ["daynight", "videos", "photos", "wikiEvas", "wikiTestEvents", "mtxvideo"];
 
 type PurgeParams = { source?: string; cacheKey?: string; month?: string; olderThanDays?: number };

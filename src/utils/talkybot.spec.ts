@@ -227,6 +227,7 @@ describe("talkybot", () => {
       expect(filterAudioFilesForSource(files, "ISS")).toEqual([mission]);
       expect(filterAudioFilesForSource(files, "TEST_EVENTS")).toEqual([issSim, artemisSim]);
       expect(filterAudioFilesForSource(files, "ARTEMIS")).toEqual([artemisSim]);
+      expect(filterAudioFilesForSource(files, "ORION")).toEqual([artemisSim]);
     });
 
     it("should route a non-ISS mission file to Artemis only", () => {
@@ -234,6 +235,7 @@ describe("talkybot", () => {
       expect(filterAudioFilesForSource([file], "TEST_EVENTS")).toEqual([]);
       expect(filterAudioFilesForSource([file], "ARTEMIS")).toEqual([file]);
       expect(filterAudioFilesForSource([file], "ISS")).toEqual([]);
+      expect(filterAudioFilesForSource([file], "ORION")).toEqual([]);
     });
 
     it("should apply the sim flag to ungrouped Talkybot files", () => {
@@ -242,6 +244,23 @@ describe("talkybot", () => {
       expect(filterAudioFilesForSource([mission, sim], "TEST_EVENTS")).toEqual([sim]);
       expect(filterAudioFilesForSource([mission, sim], "ISS")).toEqual([mission]);
       expect(filterAudioFilesForSource([mission, sim], "ARTEMIS")).toEqual([mission, sim]);
+      expect(filterAudioFilesForSource([mission, sim], "ORION")).toEqual([sim]);
+    });
+
+    it("should give ORION non-ISS sim files and ungrouped sim files, but not mission or ISS sim files", () => {
+      const mission = buildConvertedFile();
+      const issSim = buildConvertedFile({ fileUuid: "f2", channel: "sim-1-sg-1", sim: true });
+      const nonIssSim = buildConvertedFile({
+        fileUuid: "f3",
+        channel: "sim-xpl-afd-1",
+        groups: [{ id: 2, name: "Artemis", slug: "artemis" }],
+        sim: true,
+      });
+      const ungroupedSim = buildConvertedFile({ fileUuid: "f4", sim: true, groups: [] });
+      const ungroupedMission = buildConvertedFile({ fileUuid: "f5", sim: false, groups: [] });
+      const files = [mission, issSim, nonIssSim, ungroupedSim, ungroupedMission];
+
+      expect(filterAudioFilesForSource(files, "ORION")).toEqual([nonIssSim, ungroupedSim]);
     });
 
     it("should include a file that matches via any of its multiple groups", () => {

@@ -1,4 +1,4 @@
-export const SOURCES: readonly Source[] = ["ISS", "TEST_EVENTS", "NBL", "ARTEMIS"];
+export const SOURCES: readonly Source[] = ["ISS", "TEST_EVENTS", "NBL", "ARTEMIS", "ORION"];
 export const MEDIA_TYPES: readonly MediaMedium[] = ["video", "photo", "transcript", "audio"];
 
 export const collection: Record<Source, Collection> = {
@@ -6,6 +6,7 @@ export const collection: Record<Source, Collection> = {
   TEST_EVENTS: 2359932,
   NBL: 78178,
   ARTEMIS: 2346894,
+  ORION: 2412477,
 };
 
 export const sourceShortVal: Record<Source, SourceShortVal> = {
@@ -13,6 +14,7 @@ export const sourceShortVal: Record<Source, SourceShortVal> = {
   TEST_EVENTS: 1,
   NBL: 2,
   ARTEMIS: 3,
+  ORION: 4,
 };
 
 export const sequenceType: Record<SequenceTypeKey, SequenceType> = {

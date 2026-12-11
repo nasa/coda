@@ -99,6 +99,7 @@ export const EditAncillaryDataRecord: FunctionComponent = () => {
                   <option value="ARTEMIS">ARTEMIS</option>
                   <option value="ISS">ISS</option>
                   <option value="NBL">NBL</option>
+                  <option value="ORION">ORION</option>
                   <option value="TEST_EVENTS">TEST_EVENTS</option>
                 </select>
               </div>

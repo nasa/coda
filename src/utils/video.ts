@@ -8,6 +8,7 @@ import { weakMapMemoize } from "@reduxjs/toolkit";
  * Converts a Source type to its abbreviated suffix for MediaMTX stream naming.
  * - ISS → "ISS"
  * - ARTEMIS → "ART"
+ * - ORION → "ORI"
  * - TEST_EVENTS/NBL → "TE"
  */
 export function getSourceSuffix(source: Source): string {
@@ -15,6 +16,8 @@ export function getSourceSuffix(source: Source): string {
     return "ISS";
   } else if (source === "ARTEMIS") {
     return "ART";
+  } else if (source === "ORION") {
+    return "ORI";
   } else {
     return "TE";
   }

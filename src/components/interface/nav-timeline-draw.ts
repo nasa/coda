@@ -2,6 +2,7 @@ import isNull from "lodash/isNull";
 import paper from "paper";
 import { midnightZulu } from "utils/date";
 import { appSecondsFromDateString, hhmmssFromSeconds, lightColor } from "utils/formatting";
+import { getSourceSuffix } from "utils/video";
 
 export default class DrawNav {
   gTier1Group: paper.Group = new paper.Group();
@@ -517,7 +518,7 @@ export default class DrawNav {
 
       for (let dl = 1; dl <= 8; dl++) {
         // search the mtxHlsEndpointNames for the HLS endpoint name for this downlink
-        const sourceAbbr = this.source === "ISS" ? "ISS" : "TE";
+        const sourceAbbr = getSourceSuffix(this.source);
         const streamEndpointName = `DL${dl}_${sourceAbbr}` as MTXHlsEndpointName;
         const mtxHlsEndpoint = this.mtxHlsEndpoints?.find(
           (endpoint) => endpoint.name === streamEndpointName

@@ -3,6 +3,7 @@ import {
   isDateValidForMtxVideo,
   isDataTypeValidForSourceAndDate,
   getSourcesForTalkybotGroup,
+  isPaneAvailableForSource,
 } from "./sourceDataTypeMap";
 
 const MTX_VIDEO_MAX_AGE_DAYS = 7; // Default value for tests
@@ -18,6 +19,41 @@ describe("sourceDataTypeMap", () => {
     it("should return false for invalid data types", () => {
       expect(isDataTypeValidForSource("ISS", "gpstracks")).toBe(false);
       expect(isDataTypeValidForSource("NBL", "ephemeris")).toBe(false);
+    });
+
+    it("should return true for ORION valid data types", () => {
+      expect(isDataTypeValidForSource("ORION", "videos")).toBe(true);
+      expect(isDataTypeValidForSource("ORION", "mtxvideo")).toBe(true);
+      expect(isDataTypeValidForSource("ORION", "talkybot")).toBe(true);
+    });
+
+    it("should return false for ORION invalid data types", () => {
+      expect(isDataTypeValidForSource("ORION", "photos")).toBe(false);
+      expect(isDataTypeValidForSource("ORION", "ephemeris")).toBe(false);
+      expect(isDataTypeValidForSource("ORION", "daynight")).toBe(false);
+      expect(isDataTypeValidForSource("ORION", "gpstracks")).toBe(false);
+      expect(isDataTypeValidForSource("ORION", "graph")).toBe(false);
+      expect(isDataTypeValidForSource("ORION", "pcdAudio")).toBe(false);
+      expect(isDataTypeValidForSource("ORION", "wikiEvas")).toBe(false);
+      expect(isDataTypeValidForSource("ORION", "wikiTestEvents")).toBe(false);
+    });
+  });
+
+  describe("isPaneAvailableForSource", () => {
+    it("should return true for ORION available panes", () => {
+      expect(isPaneAvailableForSource("ORION", "video_downlink")).toBe(true);
+      expect(isPaneAvailableForSource("ORION", "video_non_downlink")).toBe(true);
+      expect(isPaneAvailableForSource("ORION", "comm")).toBe(true);
+    });
+
+    it("should return false for ORION unavailable panes", () => {
+      expect(isPaneAvailableForSource("ORION", "photo")).toBe(false);
+      expect(isPaneAvailableForSource("ORION", "photo_all")).toBe(false);
+      expect(isPaneAvailableForSource("ORION", "iss_location")).toBe(false);
+      expect(isPaneAvailableForSource("ORION", "gps_location")).toBe(false);
+      expect(isPaneAvailableForSource("ORION", "event_info")).toBe(false);
+      expect(isPaneAvailableForSource("ORION", "graph")).toBe(false);
+      expect(isPaneAvailableForSource("ORION", "pcd_audio")).toBe(false);
     });
   });
 
@@ -117,9 +153,13 @@ describe("sourceDataTypeMap", () => {
     });
 
     it.each(["test", "artemis", "some-future-group"])(
-      "should route %s simulations to Test Events and Artemis and missions to Artemis only",
+      "should route %s simulations to Test Events, Artemis, and Orion Simulator and missions to Artemis only",
       (group) => {
-        expect(getSourcesForTalkybotGroup(group, true)).toEqual(["TEST_EVENTS", "ARTEMIS"]);
+        expect(getSourcesForTalkybotGroup(group, true)).toEqual([
+          "TEST_EVENTS",
+          "ARTEMIS",
+          "ORION",
+        ]);
         expect(getSourcesForTalkybotGroup(group, false)).toEqual(["ARTEMIS"]);
       }
     );

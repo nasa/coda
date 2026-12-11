@@ -78,7 +78,7 @@ describe("commOverrides route", () => {
       expect(getCommOverridesMock).not.toHaveBeenCalled();
     });
 
-    it.each(["ISS", "TEST_EVENTS", "ARTEMIS"])(
+    it.each(["ISS", "TEST_EVENTS", "ARTEMIS", "ORION"])(
       "should accept the talkybot-enabled source %s",
       async (source) => {
         getCommOverridesMock.mockResolvedValue({

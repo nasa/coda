@@ -84,6 +84,15 @@ export default function Index(): React.ReactElement {
                 <li className={styles.li}>
                   <div
                     onClick={() => {
+                      navigate("/view/?s=4");
+                    }}
+                  >
+                    Orion Simulator
+                  </div>
+                </li>
+                <li className={styles.li}>
+                  <div
+                    onClick={() => {
                       navigate("/view/?s=1");
                     }}
                   >

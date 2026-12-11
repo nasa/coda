@@ -164,6 +164,7 @@ const SourcesDropdown: FunctionComponent = () => {
         <option value={"ARTEMIS"}>ARTEMIS</option>
         <option value={"ISS"}>ISS</option>
         <option value={"NBL"}>NBL</option>
+        <option value={"ORION"}>Orion Simulator</option>
         <option value={"TEST_EVENTS"}>Test Events</option>
       </select>
       <div className={styles.select_arrow}>
@@ -373,9 +374,11 @@ const Header: FunctionComponent<{
             <LiveButton />
           </div>
         )}
-        <div className={`${styles.item} ${styles.eventDropdownWrapper}`}>
-          <EventDropdown collection={collection[source]} />
-        </div>
+        {source !== "ORION" && (
+          <div className={`${styles.item} ${styles.eventDropdownWrapper}`}>
+            <EventDropdown collection={collection[source]} />
+          </div>
+        )}
         <div className={styles.item}>
           <LayoutDropdown />
         </div>

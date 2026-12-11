@@ -52,7 +52,7 @@ type PaneTypeComponentSet = {
 type PaneTypeComponentSets = Record<PaneType, PaneTypeComponentSet>;
 
 interface FrameworkState {
-  /** One of the supported sources: ISS, TEST_EVENTS, NBL, ARTEMIS */
+  /** One of the supported sources: ISS, TEST_EVENTS, NBL, ARTEMIS, ORION */
   source: Source;
   /** Letter representing the layout as defined in components/framework/frames.module.css */
   layout: LayoutLetter;

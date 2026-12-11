@@ -33,6 +33,7 @@ export const SOURCE_DATA_TYPE_MAP: Record<Source, StoreDataType[]> = {
   TEST_EVENTS: ["videos", "mtxvideo", "photos", "wikiTestEvents", "talkybot", "graph", "gpstracks"],
   NBL: ["videos", "photos", "wikiTestEvents", "mtxvideo", "graph"],
   ARTEMIS: ["videos", "photos", "wikiTestEvents", "mtxvideo", "talkybot", "pcdAudio"],
+  ORION: ["videos", "mtxvideo", "talkybot"],
 };
 
 /**
@@ -57,15 +58,17 @@ export const TALKYBOT_SIM_FLAGS_BY_SOURCE: Record<Source, readonly boolean[]> = 
   TEST_EVENTS: [true],
   NBL: [],
   ARTEMIS: [false, true],
+  ORION: [true],
 };
 
 /**
  * Test Events shows simulations from every group. ISS shows ISS mission loops,
- * and Artemis shows the remaining groups in both modes.
+ * Artemis shows the remaining groups in both modes, and Orion Simulator shows
+ * non-ISS simulation loops only.
  */
 export const getSourcesForTalkybotGroup = (groupSlug: string, sim: boolean): Source[] => {
   const sources: Source[] =
-    groupSlug === "iss" ? ["ISS", "TEST_EVENTS"] : ["TEST_EVENTS", "ARTEMIS"];
+    groupSlug === "iss" ? ["ISS", "TEST_EVENTS"] : ["TEST_EVENTS", "ARTEMIS", "ORION"];
   return sources.filter((source) => TALKYBOT_SIM_FLAGS_BY_SOURCE[source].includes(sim));
 };
 

@@ -2,6 +2,7 @@ import fetchWithTimeout from "utils/fetch-with-timeout";
 import { midnightZulu } from "utils/date";
 import clone from "lodash/clone";
 import { getHlsBufferDuration } from "./mediaMtx-hls";
+import { getSourceSuffix } from "utils/video";
 
 export const getMTXAPIResponses = async ({
   dateWanted,
@@ -11,7 +12,7 @@ export const getMTXAPIResponses = async ({
   source: Source;
 }): Promise<FetchResponse<MTXApiResponses>> => {
   try {
-    const sourceAbbr = source === "ISS" ? "ISS" : "TE";
+    const sourceAbbr = getSourceSuffix(source);
 
     /**
      * Get the mtxHls endpoints and the duration of hls streams

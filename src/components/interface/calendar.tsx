@@ -325,8 +325,8 @@ export const Calendar: FunctionComponent<{ closeClick?: () => void }> = ({ close
   } else if (source === "TEST_EVENTS") {
     // Filter out all NBL sequences
     allSequences = allSequences.filter((eva) => !eva.displayTitle.includes("NBL"));
-  } else if (source === "ARTEMIS") {
-    // Filter out all sequences because there's nothing to show in the dropdown for Artemis (currently)
+  } else if (source === "ARTEMIS" || source === "ORION") {
+    // Filter out all sequences because there is no wiki sequence dropdown for Artemis or Orion
     allSequences = [];
   }
 

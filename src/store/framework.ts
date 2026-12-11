@@ -311,6 +311,8 @@ function getEventInfoTitleBySource(source: Source): string {
     return "Test Event Info";
   } else if (source === "ARTEMIS") {
     return "Mission Info";
+  } else if (source === "ORION") {
+    return "Orion Simulator Info";
   } else {
     throw new Error(source);
   }

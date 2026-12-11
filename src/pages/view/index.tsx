@@ -205,6 +205,16 @@ function getURLParams(query: URLSearchParams): QueryParams {
           gmt = "18:37:15";
         }
       }
+    } else if (source === sourceShortVal.ORION) {
+      fState.source = "ORION";
+      // Default Orion Simulator layout from share link
+      const defaultOrionTree = stringToTree(
+        "v(h(1:414,2:414,3:414,8:417):295,h(5:415,6:415,7:415,4:414):536)"
+      );
+      if (defaultOrionTree) dockviewLayout = treeToSerialized(defaultOrionTree);
+      fState.paneInstances = interpretFramestateQueryString(
+        new URLSearchParams("f1=01001&f2=01011&f3=01021&f4=08&f5=01041&f6=01051&f7=01061&f8=01031")
+      );
     }
   }
 
@@ -246,8 +256,8 @@ function getURLParams(query: URLSearchParams): QueryParams {
 
   // Trim frames to match the layout's panel count so that dynamically
   // added panels (via "+") always start empty / show watermark.
-  // Skip trimming for v3 links — the Dockview layout defines the panel count.
-  if (version !== "3.0") {
+  // Skip trimming when a Dockview layout is set — the layout defines the panel count.
+  if (version !== "3.0" && !dockviewLayout) {
     const paneInstanceCount = getPaneInstanceCount(fState.layout);
     if (paneInstanceCount > 0) {
       const trimmed: { [paneInstanceId: string]: PaneState } = {};
