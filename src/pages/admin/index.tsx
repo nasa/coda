@@ -93,6 +93,11 @@ const AdminIndex: FunctionComponent = () => {
                 description="Reusable AUID lists used to restrict delivery of media overrides to authorized users."
               />
               <NavCard
+                to="/admin/restrictedVideoAccess"
+                title="Restricted Video Access"
+                description="Add or remove AUIDs in access groups. Group managers assigned on Access Groups can also use this page."
+              />
+              <NavCard
                 to="/admin/pcdAudio"
                 title="PCD Audio"
                 description="Crew PCD audio recording metadata fetched from Imagery Online, stored by mission source."

@@ -3,10 +3,12 @@ import { getORM } from "server/express/global";
 import { AccessGrant_db } from "server/database/models/AccessGrant.model";
 import { MediaOverride_db } from "server/database/models/mediaOverride.model";
 import { requireSuperuser } from "server/express/middleware/requireSuperuser";
+import { getUser } from "packages/getUser";
 import { getApplicableMediaOverrides } from "server/processing/mediaOverrideResolver";
 import { MEDIA_TYPES } from "utils/consts";
 import { isSuperuser } from "utils/user";
 import ConsoleLogger from "utils/logging/consoleLogger";
+import serverLogger from "utils/logging/serverLogger";
 
 const router = express.Router();
 
@@ -37,6 +39,139 @@ export const sanitizeAuids = (raw: unknown): string[] | null => {
   }
   return cleaned;
 };
+
+/**
+ * True if the given user may add and remove AUIDs in the given access grant:
+ * either the user is a superuser or their AUID appears in the grant's managerAuids list.
+ */
+export const userCanManageGrant = (
+  user: EmssUser | null | undefined,
+  grant: Pick<AccessGrant, "managerAuids">
+): boolean => {
+  if (isSuperuser(user)) return true;
+  const auid = user?.auid;
+  if (!auid) return false;
+  return Array.isArray(grant.managerAuids) && grant.managerAuids.includes(auid.toLowerCase());
+};
+
+/**
+ * Applies a manager's add/remove request to the stored member list. Working from the
+ * stored list (rather than replacing it with a list sent by the browser) keeps two managers
+ * editing the same group at the same time from overwriting each other's changes.
+ * Returns null if the request body is malformed.
+ */
+export const applyMemberChange = (
+  currentAuids: string[],
+  change: unknown
+): { auids: string[]; added: string[]; removed: string[] } | null => {
+  if (typeof change !== "object" || change === null) return null;
+  const { add, remove } = change as ManagedAccessGrantMemberChange;
+  const auidsToAdd = add === undefined ? [] : sanitizeAuids(add);
+  const auidsToRemove = remove === undefined ? [] : sanitizeAuids(remove);
+  if (auidsToAdd === null || auidsToRemove === null) return null;
+
+  const removeSet = new Set(auidsToRemove);
+  const removed = currentAuids.filter((auid) => removeSet.has(auid));
+  const remaining = currentAuids.filter((auid) => !removeSet.has(auid));
+  const remainingSet = new Set(remaining);
+  const added: string[] = [];
+  for (const auid of auidsToAdd) {
+    if (remainingSet.has(auid)) continue;
+    remainingSet.add(auid);
+    added.push(auid);
+  }
+  return { auids: [...remaining, ...added], added, removed };
+};
+
+// list the groups whose members the current user may edit (all groups for a superuser)
+router.get("/managed", async (req: Request, res: Response): Promise<void> => {
+  const user = getUser(req);
+  if (user instanceof Error) {
+    res.status(401).json({ status: "error", message: "Unauthorized: Authentication required" });
+    return;
+  }
+
+  try {
+    const em = getORM().em;
+    const records = await em.find(AccessGrant_db, {}, { orderBy: { name: "ASC" } });
+    const managed: ManagedAccessGrant[] = records
+      .filter((record) => userCanManageGrant(user, record))
+      .map((record) => ({
+        id: record.id,
+        name: record.name,
+        auids: record.auids,
+        notes: record.notes,
+      }));
+    res.status(200).json(managed);
+  } catch (e) {
+    ConsoleLogger.error(e);
+    res.status(500).json({ status: "error", message: `Error processing the GET request ${e}` });
+  }
+});
+
+// add and remove members of a group the current user manages
+router.patch("/managed/:id/members", async (req: Request, res: Response): Promise<void> => {
+  const user = getUser(req);
+  if (user instanceof Error) {
+    res.status(401).json({ status: "error", message: "Unauthorized: Authentication required" });
+    return;
+  }
+
+  const em = getORM().em;
+
+  try {
+    const record = await em.findOne(AccessGrant_db, { id: Number(req.params.id) });
+    if (!record) {
+      res.status(404).json({ status: "error", message: "Access group not found" });
+      return;
+    }
+    if (!userCanManageGrant(user, record)) {
+      ConsoleLogger.warn(
+        `Access group members: unauthorized change attempt by ${user.auid} on group ${record.id} "${record.name}"`
+      );
+      res
+        .status(403)
+        .json({ status: "error", message: "Forbidden: You do not manage this access group" });
+      return;
+    }
+
+    const result = applyMemberChange(record.auids ?? [], req.body);
+    if (result === null) {
+      res
+        .status(400)
+        .json({ status: "error", message: "add and remove must be arrays of strings" });
+      return;
+    }
+
+    if (result.added.length > 0 || result.removed.length > 0) {
+      record.auids = result.auids;
+      await em.persist(record).flush();
+      serverLogger.info(
+        {
+          logId: "accessGrantMembersChanged",
+          grantId: record.id,
+          grantName: record.name,
+          addedAuids: result.added,
+          removedAuids: result.removed,
+        },
+        user
+      );
+    }
+
+    const managed: ManagedAccessGrant = {
+      id: record.id,
+      name: record.name,
+      auids: record.auids,
+      notes: record.notes,
+    };
+    res
+      .status(200)
+      .json({ status: "success", message: "Access group members updated", data: managed });
+  } catch (e) {
+    ConsoleLogger.error(e);
+    res.status(500).json({ status: "error", message: `Error processing the PATCH request ${e}` });
+  }
+});
 
 // list
 router.get("/", requireSuperuser, async (_req: Request, res: Response): Promise<void> => {
@@ -69,7 +204,7 @@ router.get("/:id", requireSuperuser, async (req: Request, res: Response): Promis
 
 // create or update
 router.post("/", requireSuperuser, async (req: Request, res: Response): Promise<void> => {
-  const { id, name, auids, notes } = req.body as AccessGrantUpsertRequest;
+  const { id, name, auids, managerAuids, notes } = req.body as AccessGrantUpsertRequest;
 
   if (typeof name !== "string" || name.trim().length === 0) {
     res.status(400).json({ status: "error", message: "name is required" });
@@ -78,6 +213,12 @@ router.post("/", requireSuperuser, async (req: Request, res: Response): Promise<
   const cleanedAuids = sanitizeAuids(auids);
   if (cleanedAuids === null) {
     res.status(400).json({ status: "error", message: "auids must be an array of strings" });
+    return;
+  }
+  // managerAuids is optional so older clients that do not send it leave the managers unchanged
+  const cleanedManagerAuids = managerAuids === undefined ? undefined : sanitizeAuids(managerAuids);
+  if (cleanedManagerAuids === null) {
+    res.status(400).json({ status: "error", message: "managerAuids must be an array of strings" });
     return;
   }
   const cleanedNotes = typeof notes === "string" ? notes.trim() || undefined : undefined;
@@ -90,6 +231,23 @@ router.post("/", requireSuperuser, async (req: Request, res: Response): Promise<
       if (record) {
         record.name = name.trim();
         record.auids = cleanedAuids;
+        if (
+          cleanedManagerAuids !== undefined &&
+          cleanedManagerAuids.join(",") !== (record.managerAuids ?? []).join(",")
+        ) {
+          const user = getUser(req);
+          serverLogger.info(
+            {
+              logId: "accessGrantManagersChanged",
+              grantId: record.id,
+              grantName: record.name,
+              previousManagerAuids: record.managerAuids ?? [],
+              managerAuids: cleanedManagerAuids,
+            },
+            user instanceof Error ? undefined : user
+          );
+          record.managerAuids = cleanedManagerAuids;
+        }
         record.notes = cleanedNotes;
         await em.persist(record).flush();
         res.status(200).json({ status: "success", message: "Access group updated", data: record });
@@ -100,6 +258,7 @@ router.post("/", requireSuperuser, async (req: Request, res: Response): Promise<
       const record = em.create(AccessGrant_db, {
         name: name.trim(),
         auids: cleanedAuids,
+        managerAuids: cleanedManagerAuids ?? [],
         notes: cleanedNotes,
       });
       await em.persist(record).flush();
@@ -142,7 +301,7 @@ router.delete("/:id", requireSuperuser, async (req: Request, res: Response): Pro
 export default router;
 
 /**
- * Returns lightweight summaries of all access grants (no AUID list).
+ * Returns lightweight summaries of all access grants (no AUID lists).
  * Used by the admin list page.
  */
 export async function getAccessGrantsList(): Promise<AccessGrantListItem[]> {
@@ -152,6 +311,7 @@ export async function getAccessGrantsList(): Promise<AccessGrantListItem[]> {
     id: r.id,
     name: r.name,
     auidCount: Array.isArray(r.auids) ? r.auids.length : 0,
+    managerCount: Array.isArray(r.managerAuids) ? r.managerAuids.length : 0,
     notes: r.notes,
   }));
 }

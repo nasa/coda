@@ -71,7 +71,8 @@ const AdminAccessGrants: FunctionComponent = () => {
                       {record.name}
                       <span className={adminCommon.recordMeta}>
                         {" "}
-                        — {record.auidCount} AUID{record.auidCount === 1 ? "" : "s"}
+                        — {record.auidCount} AUID{record.auidCount === 1 ? "" : "s"},{" "}
+                        {record.managerCount} manager{record.managerCount === 1 ? "" : "s"}
                         {record.notes ? ` — ${record.notes}` : ""}
                       </span>
                     </Link>

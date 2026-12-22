@@ -22,6 +22,7 @@ import { EditVideoRecord } from "pages/admin/videoStartTimeOverrideUpsert";
 import { EditPhotoRecord } from "pages/admin/photoTimeShiftUpsert";
 import { EditAssetOverrideRecord } from "pages/admin/assetOverrideUpsert";
 import { EditAccessGrantRecord } from "pages/admin/accessGrantUpsert";
+import RestrictedVideoAccess from "pages/admin/restrictedVideoAccess";
 import { EnsureLogin } from "./packages/EnsureLogin";
 import { Tooltip } from "react-tooltip";
 import HLSPage from "pages/hls";
@@ -57,6 +58,7 @@ const App = (): React.ReactElement => {
         <Route path="/admin/pcdAudio" element={<AdminPcdAudio />} />
         <Route path="/admin/pcdAudioUpsert" element={<EditPcdAudioRecord />} />
         <Route path="/admin/accessGrantUpsert" element={<EditAccessGrantRecord />} />
+        <Route path="/admin/restrictedVideoAccess" element={<RestrictedVideoAccess />} />
         <Route path="/admin/ephemeris" element={<AdminEphemeris />} />
         <Route path="/admin/cacheManager" element={<AdminCacheManager />} />
         <Route path="/hls" element={<HLSPage />} />

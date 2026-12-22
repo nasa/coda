@@ -1,5 +1,10 @@
 import { EmssUser } from "@emss/oauth2-proxy-common";
-import { sanitizeAuids, userIsInGrant } from "./accessGrants";
+import {
+  applyMemberChange,
+  sanitizeAuids,
+  userCanManageGrant,
+  userIsInGrant,
+} from "./accessGrants";
 
 const createUser = (auid: string, roles: string[] = []): EmssUser => ({
   uupic: "1234",
@@ -84,5 +89,78 @@ describe("userIsInGrant", () => {
   it("returns false when grant.auids is not an array", () => {
     const user = createUser("narmstra");
     expect(userIsInGrant(user, { auids: undefined as unknown as string[] })).toBe(false);
+  });
+});
+
+describe("userCanManageGrant", () => {
+  it("returns true for a superuser even when not in the grant's managerAuids", () => {
+    const user = createUser("narmstra", ["CODA-Superuser"]);
+    expect(userCanManageGrant(user, { managerAuids: [] })).toBe(true);
+  });
+
+  it("returns true when the user's AUID is in managerAuids, case-insensitively", () => {
+    const user = createUser("NArmstra");
+    expect(userCanManageGrant(user, { managerAuids: ["ealdrin", "narmstra"] })).toBe(true);
+  });
+
+  it("returns false when the user is only a member of the grant, not a manager", () => {
+    const user = createUser("narmstra");
+    expect(userCanManageGrant(user, { managerAuids: ["ealdrin"] })).toBe(false);
+  });
+
+  it("returns false when the user has no auid or is missing", () => {
+    expect(userCanManageGrant(createUser(""), { managerAuids: [""] })).toBe(false);
+    expect(userCanManageGrant(null, { managerAuids: ["narmstra"] })).toBe(false);
+  });
+
+  it("returns false when managerAuids is missing on a record created before managers existed", () => {
+    const user = createUser("narmstra");
+    expect(userCanManageGrant(user, { managerAuids: undefined as unknown as string[] })).toBe(
+      false
+    );
+  });
+});
+
+describe("applyMemberChange", () => {
+  it("adds new AUIDs after the existing ones, lowercased and trimmed", () => {
+    expect(applyMemberChange(["narmstra"], { add: [" EAldrin "] })).toEqual({
+      auids: ["narmstra", "ealdrin"],
+      added: ["ealdrin"],
+      removed: [],
+    });
+  });
+
+  it("does not duplicate AUIDs that are already members or repeated in the request", () => {
+    expect(applyMemberChange(["narmstra"], { add: ["narmstra", "ealdrin", "EALDRIN"] })).toEqual({
+      auids: ["narmstra", "ealdrin"],
+      added: ["ealdrin"],
+      removed: [],
+    });
+  });
+
+  it("removes only AUIDs that are members", () => {
+    expect(applyMemberChange(["narmstra", "ealdrin"], { remove: ["ealdrin", "mcollins"] })).toEqual(
+      {
+        auids: ["narmstra"],
+        added: [],
+        removed: ["ealdrin"],
+      }
+    );
+  });
+
+  it("keeps members added by someone else since the page was loaded", () => {
+    // Stored list already includes "mcollins", added by another manager
+    expect(applyMemberChange(["narmstra", "mcollins"], { add: ["ealdrin"] })?.auids).toEqual([
+      "narmstra",
+      "mcollins",
+      "ealdrin",
+    ]);
+  });
+
+  it("returns null for malformed requests", () => {
+    expect(applyMemberChange(["narmstra"], null)).toBeNull();
+    expect(applyMemberChange(["narmstra"], "ealdrin")).toBeNull();
+    expect(applyMemberChange(["narmstra"], { add: "ealdrin" })).toBeNull();
+    expect(applyMemberChange(["narmstra"], { remove: [42] })).toBeNull();
   });
 });

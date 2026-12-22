@@ -21,6 +21,7 @@ export const parseAuidsInput = (raw: string): { auids: string[]; error: string |
 export const EditAccessGrantRecord: FunctionComponent = () => {
   const [name, setName] = useState<string>("");
   const [auidsInput, setAuidsInput] = useState<string>("");
+  const [managerAuidsInput, setManagerAuidsInput] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
   const [submitError, setSubmitError] = useState<string | null>(null);
   const navigate = useNavigate();
@@ -40,12 +41,14 @@ export const EditAccessGrantRecord: FunctionComponent = () => {
         const data: AccessGrant = await response.json();
         setName(data.name);
         setAuidsInput(data.auids.join(", "));
+        setManagerAuidsInput((data.managerAuids ?? []).join(", "));
         setNotes(data.notes ?? "");
       }
     })();
   }, [navigate, id]);
 
   const parsed = useMemo(() => parseAuidsInput(auidsInput), [auidsInput]);
+  const parsedManagers = useMemo(() => parseAuidsInput(managerAuidsInput), [managerAuidsInput]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,10 +57,15 @@ export const EditAccessGrantRecord: FunctionComponent = () => {
       setSubmitError(parsed.error);
       return;
     }
+    if (parsedManagers.error) {
+      setSubmitError(`Managers: ${parsedManagers.error}`);
+      return;
+    }
     const data: AccessGrantUpsertRequest = {
       id: id ? parseInt(id, 10) : undefined,
       name: name.trim(),
       auids: parsed.auids,
+      managerAuids: parsedManagers.auids,
       notes: notes.trim() || undefined,
     };
     const res = await fetch(`/api/v1/db/accessGrants`, {
@@ -133,6 +141,40 @@ export const EditAccessGrantRecord: FunctionComponent = () => {
                 >
                   {parsed.error ??
                     `${parsed.auids.length} AUID${parsed.auids.length === 1 ? "" : "s"}`}
+                </span>
+              </div>
+
+              <div className={adminCommon.formGroup}>
+                <label htmlFor="managerAuids" className={adminCommon.formLabel}>
+                  Managers (optional)
+                </label>
+                <textarea
+                  id="managerAuids"
+                  value={managerAuidsInput}
+                  onChange={(e) => setManagerAuidsInput(e.target.value)}
+                  onBlur={() => {
+                    if (!parsedManagers.error)
+                      setManagerAuidsInput(parsedManagers.auids.join(", "));
+                  }}
+                  className={adminCommon.formTextarea}
+                  rows={2}
+                  spellCheck={false}
+                  aria-invalid={parsedManagers.error !== null}
+                  aria-describedby="managerAuids-format managerAuids-status"
+                />
+                <span id="managerAuids-format" className={adminCommon.formHint}>
+                  AUIDs of users who may add and remove AUIDs in this group from the Restricted
+                  Video Access page. Managers cannot rename or delete the group. Superusers can
+                  always manage every group.
+                </span>
+                <span
+                  id="managerAuids-status"
+                  className={
+                    parsedManagers.error ? adminCommon.statusErrorMessage : adminCommon.formHint
+                  }
+                >
+                  {parsedManagers.error ??
+                    `${parsedManagers.auids.length} manager${parsedManagers.auids.length === 1 ? "" : "s"}`}
                 </span>
               </div>
 

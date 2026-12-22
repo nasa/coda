@@ -114,3 +114,7 @@ REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `
 - `int` branch → `coda-int.fit.nasa.gov`
 - `prod` branch → `coda.fit.nasa.gov`
 - Feature branches → element-named dev servers
+
+## Component Docs Index
+
+- `src/pages/admin/ACCESS_GROUPS.md` — access groups for restricted media: data model (`auids`, `managerAuids`), superuser vs. group manager vs. member permissions, the superuser Access Groups pages, the Restricted Video Access page (`/admin/restrictedVideoAccess`) where group managers add and remove AUIDs, the `/api/v1/db/accessGrants/managed` endpoints, and `serverLogger` audit entries.
