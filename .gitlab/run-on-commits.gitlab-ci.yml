@@ -492,6 +492,14 @@ deploy:oxygen:
   before_script:
     - sed -i "s/INSERT_LOG_DATA_SERVER_NAME/oxygen/g" .env
 
+deploy:silver:
+  extends:
+    - .deploy-template:dev
+    - .silver-deploy
+  when: manual
+  before_script:
+    - sed -i "s/INSERT_LOG_DATA_SERVER_NAME/silver/g" .env
+
 deploy:int:
   extends: .deploy-template
   tags: ["emss-coda-int"]

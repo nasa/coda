@@ -129,6 +129,7 @@ EMSS dev servers all have element names, and are:
 - https://iron-emss-dev.fit.nasa.gov
 - https://neon-emss-dev.fit.nasa.gov
 - https://oxygen-emss-dev.fit.nasa.gov
+- https://silver-emss-dev.fit.nasa.gov
 
 ## Development Within NASA
 
