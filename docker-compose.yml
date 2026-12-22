@@ -38,9 +38,14 @@ services:
       # container start. See env.config.ts for per-environment values.
       AUTH_HOST: ${AUTH_HOST}
       AUTH_COOKIE_NAME: ${AUTH_COOKIE_NAME}
+      # The key Prometheus sends to read /node-metrics. nginx doesn't start without it.
+      EMSS_TOKEN: ${EMSS_TOKEN}
     volumes:
       - ${DOCKER_HOST_SSL_CERTS_DIR}:/etc/pki/tls/certs
       - ${DOCKER_HOST_SSL_PRIVATE_DIR}:/etc/pki/tls/private
+      # The folder and not the socket file in it, because that file is replaced now and then.
+      # The default is for a .env from before this setting existed.
+      - ${DOCKER_HOST_NODE_EXPORTER_DIR:-/run/node-exporter}:/run/node-exporter:ro
     ports:
       # launchpad must be over HTTPS and not have a port specified in the URL
       # e.g. https://coda.fit.nasa.gov not https://coda.fit.nasa.gov:8000

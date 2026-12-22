@@ -33,6 +33,11 @@ export const config: DotenvConfig<typeof environments> = {
     local: { type: "make-directory-if-missing", value: "./.local/private" },
     default: "/etc/pki/tls/private",
   },
+  // emss/infra puts a socket file here, for reading the server's node-exporter.
+  DOCKER_HOST_NODE_EXPORTER_DIR: {
+    local: { type: "make-directory-if-missing", value: "./.local/node-exporter" },
+    default: "/run/node-exporter",
+  },
   //# Unlikely these ever need to change
   // Note: VITE vars are embedded at build time so no env-specific values like "prod" are allowed.
   VITE_PUBLIC_TALKYBOT_URL: { default: "https://talkybot.fit.nasa.gov" },

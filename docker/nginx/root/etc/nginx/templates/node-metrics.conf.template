@@ -1,0 +1,12 @@
+# The server's own metrics (CPU, memory, disk), for Prometheus on emss-logging. They come from
+# node-exporter, which emss/infra installs. See docs/node-exporter.md in that repo.
+#
+# This works without node-exporter too: then only this page gives an error.
+
+location = /node-metrics {
+    access_log off; # a line every 10 seconds, and DOOM would count a failure as CODA's
+    proxy_read_timeout 10s; # in case node-exporter hangs, instead of the 8 hours in nginx.conf
+    if ($http_x_api_key = "") { return 403; } # also keeps it closed if EMSS_TOKEN is empty
+    if ($http_x_api_key != "${EMSS_TOKEN}") { return 403; }
+    proxy_pass http://unix:/run/node-exporter/metrics.sock:/metrics;
+}
