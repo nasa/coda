@@ -121,6 +121,26 @@ z:db-import:oxygen:
     - .db-import-template
     - .oxygen-deploy
 
+z:db-import:tin:
+  extends:
+    - .db-import-template
+    - .tin-deploy
+
+z:db-import:uranium:
+  extends:
+    - .db-import-template
+    - .uranium-deploy
+
+z:db-import:xenon:
+  extends:
+    - .db-import-template
+    - .xenon-deploy
+
+z:db-import:zinc:
+  extends:
+    - .db-import-template
+    - .zinc-deploy
+
 z:db-import:int:
   extends: .db-import-template
   tags: ["emss-coda-int"]

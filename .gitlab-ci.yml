@@ -28,7 +28,7 @@ include:
     rules:
       - if: $SCHEDULE_TYPE != "audit" # exclude from audit scheduled pipelines
   - project: "emss/gitlab-templates"
-    ref: 2.6.0
+    ref: 2.11.0
     file:
-      # EMSS shared dev server helpers (carbon, iron, oxygen, etc)
+      # EMSS shared dev server helpers (carbon, iron, oxygen, tin, zinc, etc)
       - "/jobs/emss-shared-dev.gitlab-ci.yml"

@@ -18,7 +18,7 @@ include:
   # There are more jobs included at the top level .gitlab-ci.yml
 
   - project: "emss/gitlab-templates"
-    ref: 2.7.1
+    ref: 2.11.0
     file:
       # Run standard FIT developer-ecosystem/ci-job-templates with emss
       # stageless overrides.
@@ -491,6 +491,38 @@ deploy:oxygen:
   when: manual
   before_script:
     - sed -i "s/INSERT_LOG_DATA_SERVER_NAME/oxygen/g" .env
+
+deploy:tin:
+  extends:
+    - .deploy-template:dev
+    - .tin-deploy
+  when: manual
+  before_script:
+    - sed -i "s/INSERT_LOG_DATA_SERVER_NAME/tin/g" .env
+
+deploy:uranium:
+  extends:
+    - .deploy-template:dev
+    - .uranium-deploy
+  when: manual
+  before_script:
+    - sed -i "s/INSERT_LOG_DATA_SERVER_NAME/uranium/g" .env
+
+deploy:xenon:
+  extends:
+    - .deploy-template:dev
+    - .xenon-deploy
+  when: manual
+  before_script:
+    - sed -i "s/INSERT_LOG_DATA_SERVER_NAME/xenon/g" .env
+
+deploy:zinc:
+  extends:
+    - .deploy-template:dev
+    - .zinc-deploy
+  when: manual
+  before_script:
+    - sed -i "s/INSERT_LOG_DATA_SERVER_NAME/zinc/g" .env
 
 deploy:int:
   extends: .deploy-template

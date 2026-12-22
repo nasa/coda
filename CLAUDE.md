@@ -114,3 +114,11 @@ REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `
 - `int` branch → `coda-int.fit.nasa.gov`
 - `prod` branch → `coda.fit.nasa.gov`
 - Feature branches → element-named dev servers
+- Dev server runner tags, sudo password variables, environments and resource groups come from the
+  `.<server>-deploy` / `.<server>-access` templates in `emss/gitlab-templates`
+  (`/jobs/emss-shared-dev.gitlab-ci.yml`). Both includes of that project (root `.gitlab-ci.yml`
+  and `run-on-commits.gitlab-ci.yml`) must use the same `ref`. Each dev server has
+  `deploy:<server>`, `z:db-import:<server>`, `z:db-export:<server>`, `z:logs:<server>` and
+  `z:restart-containers:<server>` jobs.
+- The AWS EC2 dev servers (tin, uranium, xenon, zinc) are `<server>.xi-emss.jsc.nasa.gov`, outside
+  `.fit.nasa.gov`, so the shared auth cookie is not sent to them.
