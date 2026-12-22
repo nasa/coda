@@ -33,6 +33,10 @@ export const VideoGeneralHelpContent: FunctionComponent = () => (
         <strong>Video Non-Downlink</strong> - Uncategorized videos selectable via dropdown menu.
       </li>
     </ol>
+    <p>
+      Hover over the video and click the camera button below the fullscreen button to save a full
+      resolution snapshot of the current frame with the UTC time in the lower right corner.
+    </p>
   </div>
 );
 

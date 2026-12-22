@@ -4,7 +4,7 @@ import styles from "./video-player-mtx.module.css";
 import { setPaneStateDataValue } from "store/framework";
 import HelpOverlay from "components/interface/pane-help-overlay";
 import { VideoMTXHelpContent } from "./video-help";
-import { isAutoplayError, getSourceSuffix } from "utils/video";
+import { captureVideoSnapshot, isAutoplayError, getSourceSuffix } from "utils/video";
 import { isSameDate } from "utils/date";
 import isEqual from "lodash/isEqual";
 import { useAppDispatch } from "utils/useAppDispatch";
@@ -13,7 +13,7 @@ import ClockInterval from "components/framework/ClockInterval";
 import { usePlayheadDate } from "store/hooks";
 import { VideoPlayerDisabledOverlay } from "./video-player-disabled-overlay";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faExpand } from "@fortawesome/free-solid-svg-icons";
+import { faCamera, faExpand } from "@fortawesome/free-solid-svg-icons";
 
 const VideoMTXPlaybackPane: FunctionComponent<{ paneInstanceId: number }> = ({
   paneInstanceId,
@@ -232,6 +232,7 @@ const VideoMTXPlaybackPane: FunctionComponent<{ paneInstanceId: number }> = ({
           ) : null}
           <video
             ref={videoRef}
+            crossOrigin="anonymous"
             className={styles.player}
             onCanPlay={() => {
               if (!paneStateData.ready) {
@@ -312,6 +313,22 @@ const VideoMTXPlaybackPane: FunctionComponent<{ paneInstanceId: number }> = ({
                     title="Fullscreen"
                   >
                     <FontAwesomeIcon icon={faExpand} />
+                  </button>
+                  <button
+                    className={`${styles.expandBtn} ${styles.snapshotBtn}${expandVisible ? ` ${styles.expandBtnVisible}` : ""}`}
+                    onClick={() =>
+                      captureVideoSnapshot({
+                        videoElement: videoRef.current,
+                        source,
+                        channel: paneStateData.channel,
+                        activeVideoFileID: paneStateData.activeVideoFileID,
+                        appSeconds,
+                        playheadDate,
+                      })
+                    }
+                    title="Save a full resolution snapshot of the current frame"
+                  >
+                    <FontAwesomeIcon icon={faCamera} />
                   </button>
                 </div>
               </div>

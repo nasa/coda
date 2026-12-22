@@ -7,11 +7,11 @@ import HelpOverlay from "components/interface/pane-help-overlay";
 import { VideoHLSHelpContent } from "./video-help";
 import Hls from "hls.js";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faExpand } from "@fortawesome/free-solid-svg-icons";
+import { faCamera, faExpand } from "@fortawesome/free-solid-svg-icons";
 import { appSecondsFromDateString, dateFromAppSeconds } from "utils/formatting";
 import ConsoleLogger from "utils/logging/consoleLogger";
 import ClockInterval from "components/framework/ClockInterval";
-import { getSourceSuffix } from "utils/video";
+import { captureVideoSnapshot, getSourceSuffix } from "utils/video";
 import { usePlayheadDate } from "store/hooks";
 import { VideoPlayerDisabledOverlay } from "./video-player-disabled-overlay";
 
@@ -251,6 +251,7 @@ const VideoHlsPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInsta
           <video
             muted
             ref={videoRef}
+            crossOrigin="anonymous"
             className={styles.player}
             onWaiting={() => {
               if (paneStateData.ready) {
@@ -286,13 +287,31 @@ const VideoHlsPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInsta
               style={videoSize ? { aspectRatio: `${videoSize.w}/${videoSize.h}` } : undefined}
             >
               {hlsAvailable && videoSize !== null && status !== "buffering" && (
-                <button
-                  className={`${styles.expandBtn}${expandVisible ? ` ${styles.expandBtnVisible}` : ""}`}
-                  onClick={() => toggleFullScreen()}
-                  title="Fullscreen"
-                >
-                  <FontAwesomeIcon icon={faExpand} />
-                </button>
+                <>
+                  <button
+                    className={`${styles.expandBtn}${expandVisible ? ` ${styles.expandBtnVisible}` : ""}`}
+                    onClick={() => toggleFullScreen()}
+                    title="Fullscreen"
+                  >
+                    <FontAwesomeIcon icon={faExpand} />
+                  </button>
+                  <button
+                    className={`${styles.expandBtn} ${styles.snapshotBtn}${expandVisible ? ` ${styles.expandBtnVisible}` : ""}`}
+                    onClick={() =>
+                      captureVideoSnapshot({
+                        videoElement: videoRef.current,
+                        source,
+                        channel: paneStateData.channel,
+                        activeVideoFileID: paneStateData.activeVideoFileID,
+                        appSeconds,
+                        playheadDate,
+                      })
+                    }
+                    title="Save a full resolution snapshot of the current frame"
+                  >
+                    <FontAwesomeIcon icon={faCamera} />
+                  </button>
+                </>
               )}
             </div>
           </div>

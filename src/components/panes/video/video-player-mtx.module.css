@@ -86,6 +86,11 @@
   pointer-events: auto;
 }
 
+/* Sits directly below the fullscreen button (8px top + ~26px button height + 6px gap) */
+.snapshotBtn {
+  top: 40px;
+}
+
 .videoAspectWrapper {
   position: absolute;
   inset: 0;

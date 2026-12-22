@@ -8,6 +8,8 @@ import {
   filterVisibleVideos,
   determineVideoPlayerType,
   getSourceSuffix,
+  buildSnapshotFileName,
+  formatSnapshotUtcText,
 } from "./video";
 
 /**
@@ -399,5 +401,55 @@ describe("hasHlsAvailable", () => {
     const result = hasHlsAvailable(mtxHlsEndpoints, 1, "ISS", now.toISOString(), nowAppSeconds);
 
     expect(result).toBe(true);
+  });
+});
+
+describe("formatSnapshotUtcText", () => {
+  test("formats the date as UTC with second precision", () => {
+    expect(formatSnapshotUtcText(new Date("2026-12-22T14:46:21.789Z"))).toBe(
+      "2026-12-22 14:46:21 UTC"
+    );
+  });
+});
+
+describe("buildSnapshotFileName", () => {
+  const date = new Date("2026-12-22T14:46:21.789Z");
+
+  test("labels downlink panes by downlink number", () => {
+    expect(buildSnapshotFileName({ source: "ISS", channel: 2, activeVideoFileID: "", date })).toBe(
+      "ISS_DL3_2026-12-22T14-46-21Z.png"
+    );
+  });
+
+  test("labels non-downlink panes by the active video file ID", () => {
+    expect(
+      buildSnapshotFileName({
+        source: "ARTEMIS",
+        channel: -1,
+        activeVideoFileID: "jsc2026e012345",
+        date,
+      })
+    ).toBe("ARTEMIS_jsc2026e012345_2026-12-22T14-46-21Z.png");
+  });
+
+  test("replaces characters that are not safe in file names", () => {
+    expect(
+      buildSnapshotFileName({
+        source: "NBL",
+        channel: -1,
+        activeVideoFileID: "a/b:c d",
+        date,
+      })
+    ).toBe("NBL_a-b-c-d_2026-12-22T14-46-21Z.png");
+  });
+
+  test("never contains colons", () => {
+    const fileName = buildSnapshotFileName({
+      source: "ISS",
+      channel: 0,
+      activeVideoFileID: "",
+      date,
+    });
+    expect(fileName).not.toContain(":");
   });
 });

@@ -114,3 +114,7 @@ REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `
 - `int` branch → `coda-int.fit.nasa.gov`
 - `prod` branch → `coda.fit.nasa.gov`
 - Feature branches → element-named dev servers
+
+## Component Docs Index
+
+- `src/components/panes/video/README.md` — video pane structure (IO/HLS/MTX players, header controls) and the snapshot (camera) button shown on hover below the fullscreen button: frame capture, UTC overlay, file naming, save dialog, and cross-origin requirements.

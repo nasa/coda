@@ -1,6 +1,6 @@
 import isNil from "lodash/isNil";
 import isNull from "lodash/isNull";
-import { appSecondsFromDateString } from "utils/formatting";
+import { appSecondsFromDateString, dateFromAppSeconds } from "utils/formatting";
 import { isSameDate } from "utils/date";
 import { weakMapMemoize } from "@reduxjs/toolkit";
 
@@ -19,6 +19,180 @@ export function getSourceSuffix(source: Source): string {
     return "TE";
   }
 }
+
+/**
+ * Formats a date as the UTC text drawn on top of video snapshots, e.g. "2026-12-22 14:46:21 UTC".
+ */
+export function formatSnapshotUtcText(date: Date): string {
+  return `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
+
+/**
+ * Builds the default file name for a video snapshot from the video source and the UTC time.
+ * Downlink panes are labeled "DL<n>"; non-downlink panes use the active video file ID.
+ * Colons are replaced because they are not allowed in Windows file names.
+ * e.g. "ISS_DL3_2026-12-22T14-46-21Z.png"
+ */
+export function buildSnapshotFileName({
+  source,
+  channel,
+  activeVideoFileID,
+  date,
+}: {
+  source: Source;
+  channel: number;
+  activeVideoFileID: string;
+  date: Date;
+}): string {
+  const videoSourceLabel = channel >= 0 ? `DL${channel + 1}` : activeVideoFileID || "video";
+  const fileSafeVideoSourceLabel = videoSourceLabel.replace(/[^A-Za-z0-9_.-]+/g, "-");
+  const utcStamp = `${date.toISOString().slice(0, 19).replace(/:/g, "-")}Z`;
+  return `${source}_${fileSafeVideoSourceLabel}_${utcStamp}.png`;
+}
+
+/**
+ * Minimal typing for the File System Access API save dialog. It is only available in
+ * Chromium-based browsers and is not part of TypeScript's DOM library.
+ */
+type ShowSaveFilePicker = (options: {
+  suggestedName: string;
+  types: { description: string; accept: Record<string, string[]> }[];
+}) => Promise<{
+  createWritable: () => Promise<{
+    write: (data: Blob) => Promise<void>;
+    close: () => Promise<void>;
+  }>;
+}>;
+
+/**
+ * Draws the current video frame at its native (decoded) resolution onto a canvas and
+ * overlays the UTC text in the lower right corner.
+ * Throws a SecurityError if the video was loaded cross-origin without CORS headers.
+ */
+const drawVideoFrameWithUtcOverlay = (
+  videoElement: HTMLVideoElement,
+  utcText: string
+): HTMLCanvasElement => {
+  const canvas = document.createElement("canvas");
+  canvas.width = videoElement.videoWidth;
+  canvas.height = videoElement.videoHeight;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Canvas 2D context is not available");
+
+  context.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
+
+  // Scale the text with the image so it stays readable on both low and high resolution video
+  const fontSizePixels = Math.max(14, Math.round(canvas.height * 0.035));
+  const paddingPixels = Math.round(fontSizePixels * 0.4);
+  const marginPixels = Math.round(fontSizePixels * 0.5);
+  context.font = `600 ${fontSizePixels}px Inter, sans-serif`;
+  context.textBaseline = "bottom";
+  context.textAlign = "right";
+
+  const textWidthPixels = context.measureText(utcText).width;
+  const textRightX = canvas.width - marginPixels - paddingPixels;
+  const textBottomY = canvas.height - marginPixels - paddingPixels;
+
+  // Dark translucent box behind the text so it is readable over bright frames
+  context.fillStyle = "rgb(0 0 0 / 60%)";
+  context.fillRect(
+    textRightX - textWidthPixels - paddingPixels,
+    textBottomY - fontSizePixels - paddingPixels,
+    textWidthPixels + paddingPixels * 2,
+    fontSizePixels + paddingPixels * 2
+  );
+  context.fillStyle = "white";
+  context.fillText(utcText, textRightX, textBottomY);
+
+  return canvas;
+};
+
+const canvasToPngBlob = (canvas: HTMLCanvasElement): Promise<Blob> =>
+  new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Could not encode snapshot as PNG"));
+    }, "image/png");
+  });
+
+/**
+ * Browser only. Captures the current frame of a video pane's video, overlays the UTC time,
+ * and asks the user where to save it. Browsers without a save dialog API fall back to a
+ * regular download. The video players stay synced to the playhead, so the playhead time
+ * is used as the frame's UTC.
+ */
+export const captureVideoSnapshot = async ({
+  videoElement,
+  source,
+  channel,
+  activeVideoFileID,
+  appSeconds,
+  playheadDate,
+}: {
+  videoElement: HTMLVideoElement | null;
+  source: Source;
+  channel: number;
+  activeVideoFileID: string;
+  appSeconds: number;
+  playheadDate: string;
+}): Promise<void> => {
+  if (!videoElement || videoElement.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+    alert("There is no video frame to capture.");
+    return;
+  }
+
+  const frameDate = dateFromAppSeconds(appSeconds, playheadDate);
+  const fileName = buildSnapshotFileName({ source, channel, activeVideoFileID, date: frameDate });
+
+  // Draw the frame synchronously on click so the saved image is the frame the user saw,
+  // even if the video keeps playing while the save dialog is open.
+  let canvas: HTMLCanvasElement;
+  try {
+    canvas = drawVideoFrameWithUtcOverlay(videoElement, formatSnapshotUtcText(frameDate));
+    // Reading the pixels is what triggers the cross-origin check, so do it before prompting
+    canvas.getContext("2d")?.getImageData(0, 0, 1, 1);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "SecurityError") {
+      alert(
+        "This video's server does not allow snapshots (it does not send CORS headers), so the frame cannot be captured."
+      );
+    } else {
+      alert(`Snapshot failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+    }
+    return;
+  }
+
+  const showSaveFilePicker = (window as Window & { showSaveFilePicker?: ShowSaveFilePicker })
+    .showSaveFilePicker;
+
+  try {
+    if (showSaveFilePicker) {
+      // Open the dialog before any other await so the click still counts as user activation
+      const fileHandle = await showSaveFilePicker({
+        suggestedName: fileName,
+        types: [{ description: "PNG image", accept: { "image/png": [".png"] } }],
+      });
+      const blob = await canvasToPngBlob(canvas);
+      const writable = await fileHandle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+    } else {
+      const blob = await canvasToPngBlob(canvas);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+    }
+  } catch (error) {
+    // The user closed the save dialog without choosing a location
+    if (error instanceof DOMException && error.name === "AbortError") return;
+    alert(`Snapshot failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+  }
+};
 
 /**
  * Check whether the error is the browser blocking autoplay of unmuted videos.
