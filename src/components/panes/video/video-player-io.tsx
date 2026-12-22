@@ -15,7 +15,7 @@ import { VideoIOHelpContent } from "./video-help";
 import ClockInterval from "components/framework/ClockInterval";
 import { usePlayheadDate } from "store/hooks";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCamera, faExpand } from "@fortawesome/free-solid-svg-icons";
+import { faCameraRetro, faExpand } from "@fortawesome/free-solid-svg-icons";
 
 // ============================================================================
 // IO Video Player Component
@@ -481,7 +481,7 @@ export const VideoIOPane: FunctionComponent<{ paneInstanceId: number }> = ({ pan
                   }
                   title="Save a full resolution snapshot of the current frame"
                 >
-                  <FontAwesomeIcon icon={faCamera} />
+                  <FontAwesomeIcon icon={faCameraRetro} />
                 </button>
               </div>
             </div>

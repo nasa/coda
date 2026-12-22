@@ -13,7 +13,7 @@ import ClockInterval from "components/framework/ClockInterval";
 import { usePlayheadDate } from "store/hooks";
 import { VideoPlayerDisabledOverlay } from "./video-player-disabled-overlay";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCamera, faExpand } from "@fortawesome/free-solid-svg-icons";
+import { faCameraRetro, faExpand } from "@fortawesome/free-solid-svg-icons";
 
 const VideoMTXPlaybackPane: FunctionComponent<{ paneInstanceId: number }> = ({
   paneInstanceId,
@@ -328,7 +328,7 @@ const VideoMTXPlaybackPane: FunctionComponent<{ paneInstanceId: number }> = ({
                     }
                     title="Save a full resolution snapshot of the current frame"
                   >
-                    <FontAwesomeIcon icon={faCamera} />
+                    <FontAwesomeIcon icon={faCameraRetro} />
                   </button>
                 </div>
               </div>

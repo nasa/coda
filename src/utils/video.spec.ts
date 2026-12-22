@@ -10,6 +10,8 @@ import {
   getSourceSuffix,
   buildSnapshotFileName,
   formatSnapshotUtcText,
+  videoNeedsSnapshotProxy,
+  buildVideoSnapshotProxyUrl,
 } from "./video";
 
 /**
@@ -451,5 +453,64 @@ describe("buildSnapshotFileName", () => {
       date,
     });
     expect(fileName).not.toContain(":");
+  });
+});
+
+describe("videoNeedsSnapshotProxy", () => {
+  const pageOrigin = "https://coda.fit.nasa.gov";
+
+  test("requires the proxy for an Imagery Online video loaded without CORS mode", () => {
+    expect(
+      videoNeedsSnapshotProxy({
+        currentSrc: "https://io.jsc.nasa.gov/photos/vrps/15018/video/iss073m143281614.mp4",
+        crossOrigin: null,
+        pageOrigin,
+      })
+    ).toBe(true);
+  });
+
+  test("does not require the proxy when the video was loaded in CORS mode", () => {
+    expect(
+      videoNeedsSnapshotProxy({
+        currentSrc: "https://emss-lambda2.fit.nasa.gov/recordings/get?path=DL1_ISS",
+        crossOrigin: "anonymous",
+        pageOrigin,
+      })
+    ).toBe(false);
+  });
+
+  test("does not require the proxy for Media Source Extensions (hls.js) playback", () => {
+    expect(
+      videoNeedsSnapshotProxy({
+        currentSrc: "blob:https://coda.fit.nasa.gov/0b6f1c1e",
+        crossOrigin: "anonymous",
+        pageOrigin,
+      })
+    ).toBe(false);
+    expect(
+      videoNeedsSnapshotProxy({
+        currentSrc: "blob:https://coda.fit.nasa.gov/0b6f1c1e",
+        crossOrigin: null,
+        pageOrigin,
+      })
+    ).toBe(false);
+  });
+
+  test("does not require the proxy for a same-origin video", () => {
+    expect(
+      videoNeedsSnapshotProxy({
+        currentSrc: "https://coda.fit.nasa.gov/static/video.mp4",
+        crossOrigin: null,
+        pageOrigin,
+      })
+    ).toBe(false);
+  });
+});
+
+describe("buildVideoSnapshotProxyUrl", () => {
+  test("encodes the video URL into the same-origin proxy route", () => {
+    expect(buildVideoSnapshotProxyUrl("https://io.jsc.nasa.gov/a b/video/x.mp4?t=1&u=2")).toBe(
+      "/api/v1/restricted/videoSnapshotSource?url=https%3A%2F%2Fio.jsc.nasa.gov%2Fa%20b%2Fvideo%2Fx.mp4%3Ft%3D1%26u%3D2"
+    );
   });
 });

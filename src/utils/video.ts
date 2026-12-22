@@ -116,10 +116,94 @@ const canvasToPngBlob = (canvas: HTMLCanvasElement): Promise<Blob> =>
   });
 
 /**
+ * Returns true when the browser will refuse to let JavaScript read this video's pixels:
+ * it was loaded from another site without CORS mode (no crossOrigin attribute). Same-site
+ * and Media Source Extensions (blob:) videos, such as hls.js playback, can be read directly.
+ */
+export function videoNeedsSnapshotProxy({
+  currentSrc,
+  crossOrigin,
+  pageOrigin,
+}: {
+  currentSrc: string;
+  crossOrigin: string | null;
+  pageOrigin: string;
+}): boolean {
+  if (crossOrigin !== null) return false;
+  if (!/^https?:/i.test(currentSrc)) return false;
+  return new URL(currentSrc).origin !== pageOrigin;
+}
+
+/**
+ * Same-origin URL that streams the given video file through the CODA server, so the snapshot
+ * can read its pixels. The server only allows specific video hosts.
+ */
+export function buildVideoSnapshotProxyUrl(videoSourceUrl: string): string {
+  return `/api/v1/restricted/videoSnapshotSource?url=${encodeURIComponent(videoSourceUrl)}`;
+}
+
+const VIDEO_SNAPSHOT_PROXY_TIMEOUT_MILLISECONDS = 30000;
+
+/**
+ * Loads the video through the CODA server in a hidden video element, seeks to the given time,
+ * and draws that frame with the UTC overlay. The browser only downloads the byte ranges it
+ * needs for that frame. The hidden element is unloaded afterward.
+ */
+const drawVideoFrameThroughProxy = (
+  videoSourceUrl: string,
+  frameTimeSeconds: number,
+  utcText: string
+): Promise<HTMLCanvasElement> =>
+  new Promise((resolve, reject) => {
+    const hiddenVideoElement = document.createElement("video");
+    hiddenVideoElement.muted = true;
+    hiddenVideoElement.preload = "auto";
+
+    const cleanUp = () => {
+      clearTimeout(timeoutId);
+      hiddenVideoElement.onloadedmetadata = null;
+      hiddenVideoElement.onseeked = null;
+      hiddenVideoElement.onerror = null;
+      hiddenVideoElement.removeAttribute("src");
+      hiddenVideoElement.load();
+    };
+    const fail = (message: string) => {
+      cleanUp();
+      reject(new Error(message));
+    };
+
+    const timeoutId = setTimeout(
+      () => fail("Timed out loading the video frame"),
+      VIDEO_SNAPSHOT_PROXY_TIMEOUT_MILLISECONDS
+    );
+    hiddenVideoElement.onerror = () =>
+      fail(
+        `Could not load this video for the snapshot (${new URL(videoSourceUrl).hostname}). The host may not be enabled for snapshots.`
+      );
+    hiddenVideoElement.onloadedmetadata = () => {
+      hiddenVideoElement.currentTime = frameTimeSeconds;
+    };
+    hiddenVideoElement.onseeked = () => {
+      try {
+        const canvas = drawVideoFrameWithUtcOverlay(hiddenVideoElement, utcText);
+        cleanUp();
+        resolve(canvas);
+      } catch (error) {
+        fail(error instanceof Error ? error.message : "Could not draw the video frame");
+      }
+    };
+
+    hiddenVideoElement.src = buildVideoSnapshotProxyUrl(videoSourceUrl);
+  });
+
+/**
  * Browser only. Captures the current frame of a video pane's video, overlays the UTC time,
  * and asks the user where to save it. Browsers without a save dialog API fall back to a
  * regular download. The video players stay synced to the playhead, so the playhead time
  * is used as the frame's UTC.
+ *
+ * Videos the browser will not let JavaScript read (e.g. Imagery Online, which sends no CORS
+ * headers) are re-loaded through the CODA server at the same playback position.
  */
 export const captureVideoSnapshot = async ({
   videoElement,
@@ -143,23 +227,43 @@ export const captureVideoSnapshot = async ({
 
   const frameDate = dateFromAppSeconds(appSeconds, playheadDate);
   const fileName = buildSnapshotFileName({ source, channel, activeVideoFileID, date: frameDate });
+  const utcText = formatSnapshotUtcText(frameDate);
 
-  // Draw the frame synchronously on click so the saved image is the frame the user saw,
-  // even if the video keeps playing while the save dialog is open.
-  let canvas: HTMLCanvasElement;
-  try {
-    canvas = drawVideoFrameWithUtcOverlay(videoElement, formatSnapshotUtcText(frameDate));
-    // Reading the pixels is what triggers the cross-origin check, so do it before prompting
-    canvas.getContext("2d")?.getImageData(0, 0, 1, 1);
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "SecurityError") {
-      alert(
-        "This video's server does not allow snapshots (it does not send CORS headers), so the frame cannot be captured."
-      );
-    } else {
-      alert(`Snapshot failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+  let canvasPromise: Promise<HTMLCanvasElement>;
+  if (
+    videoNeedsSnapshotProxy({
+      currentSrc: videoElement.currentSrc,
+      crossOrigin: videoElement.crossOrigin,
+      pageOrigin: window.location.origin,
+    })
+  ) {
+    // Record the playback position on click so the saved image is the frame the user saw,
+    // and start loading it while the save dialog is open.
+    canvasPromise = drawVideoFrameThroughProxy(
+      videoElement.currentSrc,
+      videoElement.currentTime,
+      utcText
+    );
+    // Avoid an unhandled rejection if the user cancels the dialog before loading finishes
+    canvasPromise.catch(() => undefined);
+  } else {
+    // Draw the frame synchronously on click so the saved image is the frame the user saw,
+    // even if the video keeps playing while the save dialog is open.
+    try {
+      const canvas = drawVideoFrameWithUtcOverlay(videoElement, utcText);
+      // Reading the pixels is what triggers the cross-origin check, so do it before prompting
+      canvas.getContext("2d")?.getImageData(0, 0, 1, 1);
+      canvasPromise = Promise.resolve(canvas);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "SecurityError") {
+        alert(
+          "This video's server does not allow snapshots (it does not send CORS headers), so the frame cannot be captured."
+        );
+      } else {
+        alert(`Snapshot failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      }
+      return;
     }
-    return;
   }
 
   const showSaveFilePicker = (window as Window & { showSaveFilePicker?: ShowSaveFilePicker })
@@ -172,12 +276,12 @@ export const captureVideoSnapshot = async ({
         suggestedName: fileName,
         types: [{ description: "PNG image", accept: { "image/png": [".png"] } }],
       });
-      const blob = await canvasToPngBlob(canvas);
+      const blob = await canvasToPngBlob(await canvasPromise);
       const writable = await fileHandle.createWritable();
       await writable.write(blob);
       await writable.close();
     } else {
-      const blob = await canvasToPngBlob(canvas);
+      const blob = await canvasToPngBlob(await canvasPromise);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;

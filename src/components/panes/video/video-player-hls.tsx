@@ -7,7 +7,7 @@ import HelpOverlay from "components/interface/pane-help-overlay";
 import { VideoHLSHelpContent } from "./video-help";
 import Hls from "hls.js";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCamera, faExpand } from "@fortawesome/free-solid-svg-icons";
+import { faCameraRetro, faExpand } from "@fortawesome/free-solid-svg-icons";
 import { appSecondsFromDateString, dateFromAppSeconds } from "utils/formatting";
 import ConsoleLogger from "utils/logging/consoleLogger";
 import ClockInterval from "components/framework/ClockInterval";
@@ -309,7 +309,7 @@ const VideoHlsPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInsta
                     }
                     title="Save a full resolution snapshot of the current frame"
                   >
-                    <FontAwesomeIcon icon={faCamera} />
+                    <FontAwesomeIcon icon={faCameraRetro} />
                   </button>
                 </>
               )}
