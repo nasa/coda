@@ -92,7 +92,7 @@ REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `
 - **SpaceTrack**: TLE orbital data for ephemeris calculations
 - **EMSS Matrix**: Mission operations data
 - **Maestro**: Day/night terminator calculations
-- **Talkybot**: Direct client-to-server real-time communication (browser connects straight to Talkybot's Socket.IO + REST API using the shared `.fit.nasa.gov` auth cookie)
+- **Talkybot**: Direct client-to-server real-time communication (browser connects straight to Talkybot's Socket.IO + REST API using the shared `.nasa.gov` auth cookie)
 - **LaunchPad**: NASA OAuth2 user authentication proxy
 - **Mapbox/MapLibre**: Map rendering
 
@@ -105,9 +105,10 @@ REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `
   authentication with the production Talkybot client. The official nginx entrypoint renders
   `docker/nginx/root/etc/nginx/templates/*.template` into `/etc/nginx/conf.d/`
   at container start, substituting `AUTH_HOST` and `AUTH_COOKIE_NAME`.
-- Because the shared proxy's session cookie is scoped to `.fit.nasa.gov`, a
-  user already signed in to any other EMSS app on that domain is
-  automatically signed in here too.
+- Because the shared proxy's session cookie is scoped to `.nasa.gov`, a
+  user already signed in to any other EMSS app on `*.fit.nasa.gov` or
+  `*.xi-emss.jsc.nasa.gov` is automatically signed in here too. The proxy
+  only redirects back to those two domain families after login.
 
 ### Deployment (GitLab CI)
 
@@ -120,5 +121,6 @@ REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `
   and `run-on-commits.gitlab-ci.yml`) must use the same `ref`. Each dev server has
   `deploy:<server>`, `z:db-import:<server>`, `z:db-export:<server>`, `z:logs:<server>` and
   `z:restart-containers:<server>` jobs.
-- The AWS EC2 dev servers (tin, uranium, xenon, zinc) are `<server>.xi-emss.jsc.nasa.gov`, outside
-  `.fit.nasa.gov`, so the shared auth cookie is not sent to them.
+- The AWS EC2 dev servers (tin, uranium, xenon, zinc) are `<server>.xi-emss.jsc.nasa.gov`. Shared
+  auth covers them, but Talkybot must also allow `https://*.xi-emss.jsc.nasa.gov` in its CORS
+  origins for the comm panel to work there.
