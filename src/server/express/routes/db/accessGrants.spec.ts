@@ -127,15 +127,30 @@ describe("applyMemberChange", () => {
       auids: ["narmstra", "ealdrin"],
       added: ["ealdrin"],
       removed: [],
+      alreadyMembers: [],
     });
   });
 
-  it("does not duplicate AUIDs that are already members or repeated in the request", () => {
-    expect(applyMemberChange(["narmstra"], { add: ["narmstra", "ealdrin", "EALDRIN"] })).toEqual({
+  it("adds an AUID repeated in the request only once", () => {
+    expect(applyMemberChange(["narmstra"], { add: ["ealdrin", "EALDRIN"] })).toEqual({
       auids: ["narmstra", "ealdrin"],
       added: ["ealdrin"],
       removed: [],
+      alreadyMembers: [],
     });
+  });
+
+  it("reports AUIDs that are already members, case-insensitively", () => {
+    expect(
+      applyMemberChange(["narmstra", "mcollins"], { add: ["NArmstra", "ealdrin", "narmstra"] })
+        ?.alreadyMembers
+    ).toEqual(["narmstra"]);
+  });
+
+  it("does not report an AUID as already a member when the same request removes it", () => {
+    expect(
+      applyMemberChange(["narmstra"], { add: ["narmstra"], remove: ["narmstra"] })?.alreadyMembers
+    ).toEqual([]);
   });
 
   it("removes only AUIDs that are members", () => {
@@ -144,6 +159,7 @@ describe("applyMemberChange", () => {
         auids: ["narmstra"],
         added: [],
         removed: ["ealdrin"],
+        alreadyMembers: [],
       }
     );
   });

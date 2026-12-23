@@ -58,6 +58,11 @@ The PATCH endpoint applies add/remove operations to the stored list (`applyMembe
 instead of replacing the list with one sent by the browser. This keeps two managers
 editing the same group at the same time from overwriting each other.
 
+If any AUID in `add` is already in the group (after applying `remove`), the endpoint
+returns 409 with a message listing those AUIDs and applies none of the request. The
+Restricted Video Access page shows that message under the group's Add field. AUIDs
+repeated within one request are added once and do not cause an error.
+
 ## Audit logging
 
 Changes are sent to the EMSS logging server through `serverLogger.info` with the acting

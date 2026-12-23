@@ -58,12 +58,14 @@ export const userCanManageGrant = (
  * Applies a manager's add/remove request to the stored member list. Working from the
  * stored list (rather than replacing it with a list sent by the browser) keeps two managers
  * editing the same group at the same time from overwriting each other's changes.
+ * alreadyMembers lists requested additions that are already in the group (after removals),
+ * so the caller can reject the request. AUIDs repeated within the request are added once.
  * Returns null if the request body is malformed.
  */
 export const applyMemberChange = (
   currentAuids: string[],
   change: unknown
-): { auids: string[]; added: string[]; removed: string[] } | null => {
+): { auids: string[]; added: string[]; removed: string[]; alreadyMembers: string[] } | null => {
   if (typeof change !== "object" || change === null) return null;
   const { add, remove } = change as ManagedAccessGrantMemberChange;
   const auidsToAdd = add === undefined ? [] : sanitizeAuids(add);
@@ -74,13 +76,19 @@ export const applyMemberChange = (
   const removed = currentAuids.filter((auid) => removeSet.has(auid));
   const remaining = currentAuids.filter((auid) => !removeSet.has(auid));
   const remainingSet = new Set(remaining);
-  const added: string[] = [];
+  const addedSet = new Set<string>();
+  const alreadyMembersSet = new Set<string>();
   for (const auid of auidsToAdd) {
-    if (remainingSet.has(auid)) continue;
-    remainingSet.add(auid);
-    added.push(auid);
+    if (remainingSet.has(auid)) alreadyMembersSet.add(auid);
+    else addedSet.add(auid);
   }
-  return { auids: [...remaining, ...added], added, removed };
+  const added = [...addedSet];
+  return {
+    auids: [...remaining, ...added],
+    added,
+    removed,
+    alreadyMembers: [...alreadyMembersSet],
+  };
 };
 
 // list the groups whose members the current user may edit (all groups for a superuser)
@@ -140,6 +148,14 @@ router.patch("/managed/:id/members", async (req: Request, res: Response): Promis
       res
         .status(400)
         .json({ status: "error", message: "add and remove must be arrays of strings" });
+      return;
+    }
+    // Reject the whole request so the manager sees which AUIDs were already in the group
+    if (result.alreadyMembers.length > 0) {
+      res.status(409).json({
+        status: "error",
+        message: `Already in "${record.name}": ${result.alreadyMembers.join(", ")}`,
+      });
       return;
     }
 

@@ -117,4 +117,4 @@ REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `
 
 ## Component Docs Index
 
-- `src/pages/admin/ACCESS_GROUPS.md` — access groups for restricted media: data model (`auids`, `managerAuids`), superuser vs. group manager vs. member permissions, the superuser Access Groups pages, the Restricted Video Access page (`/admin/restrictedVideoAccess`) where group managers add and remove AUIDs, the `/api/v1/db/accessGrants/managed` endpoints, and `serverLogger` audit entries.
+- `src/pages/admin/ACCESS_GROUPS.md` — access groups for restricted media: data model (`auids`, `managerAuids`), superuser vs. group manager vs. member permissions, the superuser Access Groups pages, the Restricted Video Access page (`/admin/restrictedVideoAccess`) where group managers add and remove AUIDs, the `/api/v1/db/accessGrants/managed` endpoints (adding an AUID that is already in the group returns 409), and `serverLogger` audit entries.
