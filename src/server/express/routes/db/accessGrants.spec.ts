@@ -1,17 +1,23 @@
 import { EmssUser } from "@emss/oauth2-proxy-common";
+import { LockMode } from "@mikro-orm/postgresql";
+import type { Request, Response } from "express";
+import type { Mock } from "vitest";
 import fetchWithTimeout from "utils/fetch-with-timeout";
+import serverLogger from "utils/logging/serverLogger";
+import { getUser } from "packages/getUser";
 import { getORM } from "server/express/global";
-import {
+import router, {
   applyMemberChange,
+  applyMemberListEdit,
   auidsMissingDisplayNames,
   backfillAccessGrantDisplayNames,
+  displayNamesOfCurrentAuids,
   lookUpDisplayNames,
   directoryUserMatchesAllWords,
   sanitizeAuids,
   searchDirectory,
   toDirectoryUser,
   toDisplayNameQuery,
-  updateDisplayNames,
   userCanManageGrant,
   userIsInGrant,
 } from "./accessGrants";
@@ -20,6 +26,10 @@ vi.mock("utils/fetch-with-timeout", () => ({ default: vi.fn() }));
 const mockedFetchWithTimeout = vi.mocked(fetchWithTimeout);
 vi.mock("server/express/global", () => ({ getORM: vi.fn() }));
 const mockedGetORM = vi.mocked(getORM);
+vi.mock("utils/logging/serverLogger", () => ({ default: { info: vi.fn() } }));
+const mockedServerLoggerInfo = vi.mocked(serverLogger.info);
+vi.mock("packages/getUser", () => ({ getUser: vi.fn() }));
+const mockedGetUser = vi.mocked(getUser);
 
 const createAdProxyUser = (auid: string, givenName: string, surname: string) => ({
   auid,
@@ -219,6 +229,25 @@ describe("applyMemberChange", () => {
   });
 });
 
+describe("applyMemberListEdit", () => {
+  it("applies the form's additions and removals and keeps members added by someone else since the form was loaded", () => {
+    // "mcollins" was added by a manager after the form loaded "narmstra, jlovell"
+    expect(
+      applyMemberListEdit(
+        ["narmstra", "jlovell", "mcollins"],
+        ["narmstra", "jlovell"],
+        ["narmstra", "ealdrin"]
+      )
+    ).toEqual(["narmstra", "mcollins", "ealdrin"]);
+  });
+
+  it("does not add back a member removed by someone else since the form was loaded", () => {
+    expect(
+      applyMemberListEdit(["narmstra"], ["narmstra", "jlovell"], ["narmstra", "jlovell"])
+    ).toEqual(["narmstra"]);
+  });
+});
+
 describe("toDisplayNameQuery", () => {
   it("rewrites last name, first name in the directory display name format", () => {
     expect(toDisplayNameQuery("Doe, Jane")).toBe("Doe, Jane");
@@ -343,25 +372,27 @@ describe("directory lookups through the AD proxy", () => {
     expect(mockedFetchWithTimeout).not.toHaveBeenCalled();
   });
 
-  it("keeps names for remaining AUIDs, drops removed ones, and looks up only added AUIDs", async () => {
-    mockAdProxy({ ealdrin: createAdProxyUser("ealdrin", "Edwin", "Aldrin") });
-    const displayNames = await updateDisplayNames(
-      { narmstra: "Armstrong, Neil", mcollins: "Collins, Michael" },
-      ["narmstra", "mcollins", "unnamed"],
-      ["narmstra", "unnamed", "ealdrin", "notindirectory"]
-    );
-    expect(displayNames).toEqual({
-      narmstra: "Armstrong, Neil",
-      ealdrin: "Aldrin, Edwin (JSC-XX000)[EXAMPLE CONTRACTOR, LLC]",
-    });
-    expect(mockedFetchWithTimeout).toHaveBeenCalledTimes(2);
-  });
-
   it("stops looking up names when the AD proxy is unavailable", async () => {
     mockedFetchWithTimeout.mockResolvedValue(jsonResponse(429, { error: "rate limited" }));
-    const displayNames = await updateDisplayNames({}, [], ["ealdrin", "mcollins", "narmstra"]);
-    expect(displayNames).toEqual({});
+    const lookupResult = await lookUpDisplayNames(["ealdrin", "mcollins", "narmstra"]);
+    expect(lookupResult).toEqual({ displayNames: {}, stoppedEarly: true });
     expect(mockedFetchWithTimeout).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("displayNamesOfCurrentAuids", () => {
+  it("keeps names of current members and managers and drops names of removed AUIDs", () => {
+    expect(
+      displayNamesOfCurrentAuids({
+        auids: ["narmstra", "unnamed"],
+        managerAuids: ["gkranz"],
+        auidDisplayNames: {
+          narmstra: "Armstrong, Neil",
+          gkranz: "Kranz, Gene",
+          mcollins: "Collins, Michael",
+        },
+      })
+    ).toEqual({ narmstra: "Armstrong, Neil", gkranz: "Kranz, Gene" });
   });
 });
 
@@ -479,5 +510,242 @@ describe("startup display name audit", () => {
     // Allow a few milliseconds for timer imprecision
     expect(lookupStartTimes[1] - lookupStartTimes[0]).toBeGreaterThanOrEqual(95);
     expect(lookupStartTimes[2] - lookupStartTimes[1]).toBeGreaterThanOrEqual(95);
+  });
+});
+
+describe("access group route handlers", () => {
+  const originalEnvironment = { ...process.env };
+
+  beforeEach(() => {
+    // With no AD proxy configured, name lookups started after a response stop right away
+    delete process.env.AD_PROXY_URL;
+    process.env.EMSS_TOKEN = "test-emss-token";
+    delete process.env.OFFLINE_MODE;
+    mockedFetchWithTimeout.mockReset();
+    mockedGetORM.mockReset();
+    mockedServerLoggerInfo.mockReset();
+    mockedGetUser.mockReset();
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnvironment };
+  });
+
+  /** Pulls a route's final handler out of the router so it can be called with mock req/res objects */
+  const getRouteHandler = (method: "post" | "patch" | "delete", path: string) => {
+    const layer = (
+      router as unknown as {
+        stack: Array<{
+          route?: {
+            path: string;
+            methods: Record<string, boolean>;
+            stack: Array<{ handle: unknown }>;
+          };
+        }>;
+      }
+    ).stack.find(
+      (routeLayer) => routeLayer.route?.path === path && routeLayer.route.methods[method]
+    );
+    if (!layer?.route) throw new Error(`${method} ${path} route not found on access grants router`);
+    return layer.route.stack[layer.route.stack.length - 1].handle as (
+      req: Request,
+      res: Response
+    ) => Promise<void>;
+  };
+
+  const buildRes = () => {
+    const res: { status: Mock; json: Mock } = { status: vi.fn(), json: vi.fn() };
+    res.status.mockReturnValue(res);
+    return res as unknown as Response & { status: Mock; json: Mock };
+  };
+
+  /**
+   * Mocks the ORM for a route handler. Every read returns storedRecord and transactions run
+   * their callback right away. The returned events list records the order in which
+   * transactions committed and, for tests that add to it, directory lookups ran.
+   */
+  const mockRequestOrm = (storedRecord: Partial<AccessGrant> | null) => {
+    const events: string[] = [];
+    const findOne = vi.fn().mockResolvedValue(storedRecord);
+    const flush = vi.fn();
+    const em = {
+      findOne,
+      transactional: vi.fn(async (callback: (transactionEm: unknown) => Promise<unknown>) => {
+        const result = await callback({ findOne });
+        events.push("transaction committed");
+        return result;
+      }),
+      fork: () => em,
+      refresh: vi.fn(),
+      create: (_entity: unknown, data: Partial<AccessGrant>) => ({ id: 7, ...data }),
+      persist: () => ({ flush }),
+      remove: () => ({ flush }),
+      count: vi.fn().mockResolvedValue(0),
+    };
+    mockedGetORM.mockReturnValue({ em } as unknown as ReturnType<typeof getORM>);
+    return { em, findOne, events };
+  };
+
+  const loggedEntries = () => mockedServerLoggerInfo.mock.calls.map(([entry]) => entry);
+
+  it("changes members under a row lock and looks up names only after the change is saved", async () => {
+    process.env.AD_PROXY_URL = "https://ad-proxy.example.com/ad-proxy";
+    const storedRecord: Partial<AccessGrant> = {
+      id: 1,
+      name: "Reviewers",
+      auids: ["narmstra"],
+      managerAuids: ["gkranz"],
+      auidDisplayNames: {},
+    };
+    const { findOne, events } = mockRequestOrm(storedRecord);
+    mockedGetUser.mockReturnValue(createUser("gkranz"));
+    mockedFetchWithTimeout.mockImplementation(async () => {
+      events.push("directory lookup");
+      return jsonResponse(200, { user: createAdProxyUser("ealdrin", "Edwin", "Aldrin") });
+    });
+    const res = buildRes();
+
+    await getRouteHandler("patch", "/managed/:id/members")(
+      { params: { id: "1" }, body: { add: ["ealdrin"] } } as unknown as Request,
+      res
+    );
+
+    expect(findOne).toHaveBeenCalledWith(
+      expect.anything(),
+      { id: 1 },
+      { lockMode: LockMode.PESSIMISTIC_WRITE }
+    );
+    // The member change commits before the lookup; the name is saved in a second transaction
+    expect(events).toEqual(["transaction committed", "directory lookup", "transaction committed"]);
+    expect(storedRecord.auids).toEqual(["narmstra", "ealdrin"]);
+    expect(storedRecord.auidDisplayNames).toEqual({
+      ealdrin: "Aldrin, Edwin (JSC-XX000)[EXAMPLE CONTRACTOR, LLC]",
+    });
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  describe("superuser create, update, and delete", () => {
+    const superuser = createUser("gkranz", ["CODA-Superuser"]);
+    const storedGroup = (): Partial<AccessGrant> => ({
+      id: 1,
+      name: "Reviewers",
+      auids: ["narmstra", "jlovell"],
+      managerAuids: ["gkranz", "cduke"],
+      auidDisplayNames: {},
+    });
+
+    beforeEach(() => {
+      mockedGetUser.mockReturnValue(superuser);
+    });
+
+    it("logs members added and removed by a superuser on update", async () => {
+      mockRequestOrm(storedGroup());
+      await getRouteHandler("post", "/")(
+        {
+          body: {
+            id: 1,
+            name: "Reviewers",
+            auids: ["narmstra", "ealdrin"],
+            loadedAuids: ["narmstra", "jlovell"],
+          },
+        } as unknown as Request,
+        buildRes()
+      );
+      expect(mockedServerLoggerInfo).toHaveBeenCalledExactlyOnceWith(
+        {
+          logId: "accessGrantMembersChanged",
+          grantId: 1,
+          grantName: "Reviewers",
+          addedAuids: ["ealdrin"],
+          removedAuids: ["jlovell"],
+        },
+        superuser
+      );
+    });
+
+    it("does not log a manager change when the same managers are sent in a different order", async () => {
+      mockRequestOrm(storedGroup());
+      await getRouteHandler("post", "/")(
+        {
+          body: {
+            id: 1,
+            name: "Reviewers",
+            auids: ["narmstra", "jlovell"],
+            managerAuids: ["cduke", "gkranz"],
+          },
+        } as unknown as Request,
+        buildRes()
+      );
+      expect(mockedServerLoggerInfo).not.toHaveBeenCalled();
+    });
+
+    it("writes no audit entry when the update fails to save", async () => {
+      const { em } = mockRequestOrm(storedGroup());
+      em.transactional.mockImplementation(async (callback) => {
+        await callback({ findOne: em.findOne });
+        throw new Error("database unavailable");
+      });
+      const res = buildRes();
+      await getRouteHandler("post", "/")(
+        {
+          body: { id: 1, name: "Reviewers", auids: ["narmstra"], managerAuids: ["cduke"] },
+        } as unknown as Request,
+        res
+      );
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(mockedServerLoggerInfo).not.toHaveBeenCalled();
+    });
+
+    it("responds to an update without waiting for directory name lookups", async () => {
+      process.env.AD_PROXY_URL = "https://ad-proxy.example.com/ad-proxy";
+      mockRequestOrm(storedGroup());
+      // The lookup never finishes, so this test times out if the handler waits for it
+      mockedFetchWithTimeout.mockReturnValue(new Promise(() => {}));
+      const res = buildRes();
+      await getRouteHandler("post", "/")(
+        {
+          body: { id: 1, name: "Reviewers", auids: ["narmstra", "ealdrin"] },
+        } as unknown as Request,
+        res
+      );
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(mockedFetchWithTimeout).toHaveBeenCalledTimes(1);
+    });
+
+    it("logs the creation of a group with its members and managers", async () => {
+      mockRequestOrm(null);
+      await getRouteHandler("post", "/")(
+        {
+          body: { name: "Reviewers", auids: ["narmstra"], managerAuids: ["cduke"] },
+        } as unknown as Request,
+        buildRes()
+      );
+      expect(loggedEntries()).toEqual([
+        {
+          logId: "accessGrantCreated",
+          grantId: 7,
+          grantName: "Reviewers",
+          auids: ["narmstra"],
+          managerAuids: ["cduke"],
+        },
+      ]);
+    });
+
+    it("logs the deletion of a group with its members and managers", async () => {
+      mockRequestOrm(storedGroup());
+      await getRouteHandler("delete", "/:id")(
+        { params: { id: "1" } } as unknown as Request,
+        buildRes()
+      );
+      expect(loggedEntries()).toEqual([
+        {
+          logId: "accessGrantDeleted",
+          grantId: 1,
+          grantName: "Reviewers",
+          auids: ["narmstra", "jlovell"],
+          managerAuids: ["gkranz", "cduke"],
+        },
+      ]);
+    });
   });
 });

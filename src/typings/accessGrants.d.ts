@@ -13,6 +13,11 @@ type AccessGrantUpsertRequest = {
   id?: number;
   name: string;
   auids: string[];
+  /**
+   * On update, the member list as it was when the form was loaded. The server applies only the
+   * difference between it and auids, so members changed by someone else in the meantime are kept.
+   */
+  loadedAuids?: string[];
   managerAuids?: string[];
   notes?: string;
 };

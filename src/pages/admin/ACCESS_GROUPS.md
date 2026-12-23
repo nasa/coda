@@ -46,7 +46,8 @@ Superusers are always treated as members and managers of every group
   - On blur and on submit the list is lowercased and repeats removed
     (`toUniqueLowercaseAuids`). A malformed list (see `parseAuidsInput`) blocks submit and
     hides the current list. AUIDs typed into the text have no name until the form is
-    submitted, when the server looks them up. Changes are saved when the form is submitted.
+    submitted; the server looks them up after it saves, so they show the next time the form
+    is opened. Changes are saved when the form is submitted.
 - **Restricted Video Access** (`/admin/restrictedVideoAccess`) — superusers and group
   managers. Lists only the groups the current user manages (all groups for a superuser).
   Each group has an "Add AUIDs" `AuidPicker`; choosing a match sends the PATCH right away.
@@ -96,14 +97,23 @@ proxy (`AD_PROXY_URL`, default `https://emss-labs.fit.nasa.gov/ad-proxy`) with
 - The AD proxy returns at most 25 matches; `truncated` is passed through and the picker asks
   the user to type more.
 
-Display names are looked up on the server, not taken from the browser. When AUIDs are added
-(PATCH members, or POST create/update), `updateDisplayNames` looks up each newly added AUID
-and stores its name in `auidDisplayNames`; names of removed AUIDs are dropped.
+Display names are looked up on the server, not taken from the browser. Every save drops the
+names of AUIDs no longer in either list (`displayNamesOfCurrentAuids`). Names of new AUIDs
+are looked up by `saveDisplayNames` after the member change is committed, never while the
+group's row is locked:
+
+- PATCH members looks up the added AUIDs before it responds, so the response includes the
+  names.
+- POST create/update responds first and looks up every AUID with no stored name afterward.
+
+`saveDisplayNames` re-reads the group under a row lock before writing the names, and only
+adds names for AUIDs the group still lists without one. A failure is logged and the AUIDs
+stay without a name until the startup audit.
 
 `lookUpDisplayNames` does the exact AUID lookups one at a time, starting at most one every
 100 ms, because the AD proxy is rate limited (10 requests/second, burst 20) and a pasted list
-can hold many AUIDs. If a lookup fails, it stops and the remaining AUIDs are saved without a
-name. A request that adds 50 AUIDs therefore takes about 5 seconds.
+can hold many AUIDs. If a lookup fails, it stops and the remaining AUIDs are left without a
+name. A PATCH that adds 50 AUIDs therefore takes about 5 seconds to respond.
 
 ### Startup display name audit
 
@@ -118,22 +128,33 @@ are logged and do not stop the server.
 
 ## API (`/api/v1/db/accessGrants`)
 
-| Method | Path                   | Guard                             | Purpose                                                                                |
-| ------ | ---------------------- | --------------------------------- | -------------------------------------------------------------------------------------- |
-| GET    | `/`                    | `requireSuperuser`                | List summaries (`auidCount`, `managerCount`)                                           |
-| GET    | `/:id`                 | `requireSuperuser`                | Full record                                                                            |
-| POST   | `/`                    | `requireSuperuser`                | Create or update; `managerAuids` is optional and left unchanged on update when omitted |
-| DELETE | `/:id`                 | `requireSuperuser`                | Delete; refused (409) while overrides reference it                                     |
-| GET    | `/directorySearch?q=`  | superuser or manager of any group | Directory search (`DirectoryUserSearchResult`)                                         |
-| GET    | `/managed`             | authenticated user                | Groups the user manages (`ManagedAccessGrant[]`, no manager list)                      |
-| PATCH  | `/managed/:id/members` | `userCanManageGrant`              | Body `{ add?: string[], remove?: string[] }`                                           |
+| Method | Path                   | Guard                             | Purpose                                                                                                                  |
+| ------ | ---------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/`                    | `requireSuperuser`                | List summaries (`auidCount`, `managerCount`)                                                                             |
+| GET    | `/:id`                 | `requireSuperuser`                | Full record                                                                                                              |
+| POST   | `/`                    | `requireSuperuser`                | Create or update; `managerAuids` is optional and left unchanged on update when omitted; `loadedAuids` is described below |
+| DELETE | `/:id`                 | `requireSuperuser`                | Delete; refused (409) while overrides reference it                                                                       |
+| GET    | `/directorySearch?q=`  | superuser or manager of any group | Directory search (`DirectoryUserSearchResult`)                                                                           |
+| GET    | `/managed`             | authenticated user                | Groups the user manages (`ManagedAccessGrant[]`, no manager list)                                                        |
+| PATCH  | `/managed/:id/members` | `userCanManageGrant`              | Body `{ add?: string[], remove?: string[] }`                                                                             |
 
 `/directorySearch` and `/managed` routes are declared before `/:id` so Express does not treat
 them as an id.
 
-The PATCH endpoint applies add/remove operations to the stored list (`applyMemberChange`)
-instead of replacing the list with one sent by the browser. This keeps two managers
-editing the same group at the same time from overwriting each other.
+### Concurrent edits
+
+Both endpoints that change members read, change, and save the group inside one transaction
+with a row lock (`LockMode.PESSIMISTIC_WRITE`, `select ... for update`), so two changes sent
+at the same time are applied one after the other. Neither replaces the stored list with a
+list sent by the browser:
+
+- The PATCH endpoint applies add/remove operations to the stored list (`applyMemberChange`).
+- On update, the POST endpoint receives `auids` (the list as edited) and `loadedAuids` (the
+  list as it was when the form was loaded) and applies only the difference to the stored
+  list (`applyMemberListEdit`). A member a manager added while the superuser had the form
+  open is kept. If `loadedAuids` is omitted, `auids` replaces the stored list.
+
+`managerAuids` is still replaced as a whole list on update.
 
 If any AUID in `add` is already in the group (after applying `remove`), the endpoint
 returns 409 with a message listing those AUIDs and applies none of the request. The
@@ -146,9 +167,15 @@ Changes are sent to the EMSS logging server through `serverLogger.info` with the
 user attached:
 
 - `logId: "accessGrantMembersChanged"` — `grantId`, `grantName`, `addedAuids`, `removedAuids`.
-  Only written when the change actually adds or removes something.
+  Written for member changes by a manager (PATCH) and by a superuser (POST update), only
+  when the change actually adds or removes something.
 - `logId: "accessGrantManagersChanged"` — `grantId`, `grantName`, `previousManagerAuids`,
-  `managerAuids`. Written when a superuser changes a group's managers on update.
+  `managerAuids`. Written when a superuser changes a group's managers on update. The same
+  managers in a different order are not a change.
+- `logId: "accessGrantCreated"` and `logId: "accessGrantDeleted"` — `grantId`, `grantName`,
+  `auids`, `managerAuids`.
+
+Every entry is written after the change is saved, so a failed save writes none.
 
 Restricted video deliveries are logged separately with `logId: "restrictedOverrideAccess"`.
 
@@ -161,9 +188,12 @@ or changes the date in CODA. No cache needs to be cleared.
 ## Tests
 
 - Access grants route spec: `sanitizeAuids`, `userIsInGrant`, `userCanManageGrant`, `applyMemberChange`,
-  `toDirectoryUser`, `directoryUserMatchesAllWords`, `toDisplayNameQuery`,
-  `searchDirectory`/`updateDisplayNames`/`lookUpDisplayNames` (including the 100 ms spacing)
-  with the AD proxy request mocked, `auidsMissingDisplayNames`, and
-  `backfillAccessGrantDisplayNames` with the ORM mocked.
+  `applyMemberListEdit`, `toDirectoryUser`, `directoryUserMatchesAllWords`, `toDisplayNameQuery`,
+  `searchDirectory`/`lookUpDisplayNames` (including the 100 ms spacing) with the AD proxy
+  request mocked, `displayNamesOfCurrentAuids`, `auidsMissingDisplayNames`,
+  `backfillAccessGrantDisplayNames` with the ORM mocked, and the PATCH, POST, and DELETE
+  route handlers with the ORM mocked (row lock, lookups after the save, audit entries). The
+  mocked ORM cannot show that the row lock serializes concurrent requests; that needs a real
+  database.
 - Access grant upsert page spec: `parseAuidsInput`, `toUniqueLowercaseAuids`,
   `appendAuidsToText`.

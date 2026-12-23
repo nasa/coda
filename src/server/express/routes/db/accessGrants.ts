@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import { LockMode } from "@mikro-orm/postgresql";
 import { getORM } from "server/express/global";
 import { AccessGrant_db } from "server/database/models/AccessGrant.model";
 import { MediaOverride_db } from "server/database/models/mediaOverride.model";
@@ -90,6 +91,24 @@ export const applyMemberChange = (
     removed,
     alreadyMembers: [...alreadyMembersSet],
   };
+};
+
+/**
+ * Applies the edit made on the superuser form to the stored member list. Only the difference
+ * between the list the form loaded and the list it submitted is applied, so members added
+ * or removed by someone else while the form was open are kept.
+ */
+export const applyMemberListEdit = (
+  storedAuids: string[],
+  loadedAuids: string[],
+  editedAuids: string[]
+): string[] => {
+  const loadedSet = new Set(loadedAuids);
+  const editedSet = new Set(editedAuids);
+  const remaining = storedAuids.filter((auid) => editedSet.has(auid) || !loadedSet.has(auid));
+  const remainingSet = new Set(remaining);
+  const added = [...editedSet].filter((auid) => !loadedSet.has(auid) && !remainingSet.has(auid));
+  return [...remaining, ...added];
 };
 
 /** User object returned by the EMSS AD proxy (only the fields CODA reads) */
@@ -242,24 +261,14 @@ export const lookUpDisplayNames = async (
   return { displayNames, stoppedEarly: false };
 };
 
-/**
- * Returns the stored display names for the AUIDs still in the group, plus directory
- * names for AUIDs that were just added. If the directory becomes unavailable, the
- * remaining AUIDs are saved without a name.
- */
-export const updateDisplayNames = async (
-  previousDisplayNames: Record<string, string>,
-  previousAuids: string[],
-  currentAuids: string[]
-): Promise<Record<string, string>> => {
-  const previousAuidSet = new Set(previousAuids);
-  const displayNames: Record<string, string> = {};
-  for (const auid of currentAuids) {
-    if (previousDisplayNames[auid]) displayNames[auid] = previousDisplayNames[auid];
-  }
-  const addedAuids = [...new Set(currentAuids)].filter((auid) => !previousAuidSet.has(auid));
-  const lookupResult = await lookUpDisplayNames(addedAuids);
-  return { ...displayNames, ...lookupResult.displayNames };
+/** The stored display names of the AUIDs still in a group's member or manager list */
+export const displayNamesOfCurrentAuids = (
+  grant: Pick<AccessGrant, "auids" | "managerAuids" | "auidDisplayNames">
+): Record<string, string> => {
+  const currentAuids = new Set([...(grant.auids ?? []), ...(grant.managerAuids ?? [])]);
+  return Object.fromEntries(
+    Object.entries(grant.auidDisplayNames ?? {}).filter(([auid]) => currentAuids.has(auid))
+  );
 };
 
 /** AUIDs in a group's member or manager list that have no stored display name */
@@ -269,6 +278,71 @@ export const auidsMissingDisplayNames = (
   const displayNames = grant.auidDisplayNames ?? {};
   const allAuids = new Set([...(grant.auids ?? []), ...(grant.managerAuids ?? [])]);
   return [...allAuids].filter((auid) => !displayNames[auid]);
+};
+
+/**
+ * Adds the directory names found to a group for the AUIDs it lists with no stored name.
+ * Returns true if any name was added.
+ */
+const addFoundDisplayNames = (
+  record: AccessGrant_db,
+  foundDisplayNames: Record<string, string>
+): boolean => {
+  const newDisplayNames: Record<string, string> = {};
+  for (const auid of auidsMissingDisplayNames(record)) {
+    if (foundDisplayNames[auid]) newDisplayNames[auid] = foundDisplayNames[auid];
+  }
+  if (Object.keys(newDisplayNames).length === 0) return false;
+  record.auidDisplayNames = { ...(record.auidDisplayNames ?? {}), ...newDisplayNames };
+  return true;
+};
+
+/**
+ * Looks up directory names for AUIDs of a group and saves the names found. The lookups run
+ * outside any transaction; the group is then re-read under a row lock, so changes saved while
+ * the lookups ran are kept. Names are not required, so a failure is logged and the AUIDs stay
+ * without a name until the next startup audit.
+ */
+const saveDisplayNames = async (grantId: number, auids: string[]): Promise<void> => {
+  try {
+    const { displayNames: foundDisplayNames } = await lookUpDisplayNames(auids);
+    if (Object.keys(foundDisplayNames).length === 0) return;
+    await getORM()
+      .em.fork()
+      .transactional(async (transactionEm) => {
+        const record = await transactionEm.findOne(
+          AccessGrant_db,
+          { id: grantId },
+          { lockMode: LockMode.PESSIMISTIC_WRITE }
+        );
+        if (record) addFoundDisplayNames(record, foundDisplayNames);
+      });
+  } catch (e) {
+    ConsoleLogger.error(
+      `Access group display names: unable to save names for group ${grantId}:`,
+      e
+    );
+  }
+};
+
+/** Writes the audit log entry for a member change, if the change added or removed anyone */
+const logMembersChanged = (
+  record: AccessGrant_db,
+  addedAuids: string[],
+  removedAuids: string[],
+  user: EmssUser | undefined
+): void => {
+  if (addedAuids.length === 0 && removedAuids.length === 0) return;
+  serverLogger.info(
+    {
+      logId: "accessGrantMembersChanged",
+      grantId: record.id,
+      grantName: record.name,
+      addedAuids,
+      removedAuids,
+    },
+    user
+  );
 };
 
 const toManagedAccessGrant = (record: AccessGrant_db): ManagedAccessGrant => ({
@@ -349,55 +423,55 @@ router.patch("/managed/:id/members", async (req: Request, res: Response): Promis
   const em = getORM().em;
 
   try {
-    const record = await em.findOne(AccessGrant_db, { id: Number(req.params.id) });
-    if (!record) {
-      res.status(404).json({ status: "error", message: "Access group not found" });
-      return;
-    }
-    if (!userCanManageGrant(user, record)) {
-      ConsoleLogger.warn(
-        `Access group members: unauthorized change attempt by ${user.auid} on group ${record.id} "${record.name}"`
+    // The group is read, changed, and saved under a row lock, so two changes sent at the
+    // same time are applied one after the other instead of one overwriting the other
+    const saved = await em.transactional(async (transactionEm) => {
+      const record = await transactionEm.findOne(
+        AccessGrant_db,
+        { id: Number(req.params.id) },
+        { lockMode: LockMode.PESSIMISTIC_WRITE }
       );
-      res
-        .status(403)
-        .json({ status: "error", message: "Forbidden: You do not manage this access group" });
-      return;
-    }
+      if (!record) {
+        res.status(404).json({ status: "error", message: "Access group not found" });
+        return null;
+      }
+      if (!userCanManageGrant(user, record)) {
+        ConsoleLogger.warn(
+          `Access group members: unauthorized change attempt by ${user.auid} on group ${record.id} "${record.name}"`
+        );
+        res
+          .status(403)
+          .json({ status: "error", message: "Forbidden: You do not manage this access group" });
+        return null;
+      }
 
-    const result = applyMemberChange(record.auids ?? [], req.body);
-    if (result === null) {
-      res
-        .status(400)
-        .json({ status: "error", message: "add and remove must be arrays of strings" });
-      return;
-    }
-    // Reject the whole request so the manager sees which AUIDs were already in the group
-    if (result.alreadyMembers.length > 0) {
-      res.status(409).json({
-        status: "error",
-        message: `Already in "${record.name}": ${result.alreadyMembers.join(", ")}`,
-      });
-      return;
-    }
+      const result = applyMemberChange(record.auids ?? [], req.body);
+      if (result === null) {
+        res
+          .status(400)
+          .json({ status: "error", message: "add and remove must be arrays of strings" });
+        return null;
+      }
+      // Reject the whole request so the manager sees which AUIDs were already in the group
+      if (result.alreadyMembers.length > 0) {
+        res.status(409).json({
+          status: "error",
+          message: `Already in "${record.name}": ${result.alreadyMembers.join(", ")}`,
+        });
+        return null;
+      }
 
-    if (result.added.length > 0 || result.removed.length > 0) {
-      record.auidDisplayNames = await updateDisplayNames(
-        record.auidDisplayNames ?? {},
-        [...(record.auids ?? []), ...(record.managerAuids ?? [])],
-        [...result.auids, ...(record.managerAuids ?? [])]
-      );
       record.auids = result.auids;
-      await em.persist(record).flush();
-      serverLogger.info(
-        {
-          logId: "accessGrantMembersChanged",
-          grantId: record.id,
-          grantName: record.name,
-          addedAuids: result.added,
-          removedAuids: result.removed,
-        },
-        user
-      );
+      record.auidDisplayNames = displayNamesOfCurrentAuids(record);
+      return { record, result };
+    });
+    if (saved === null) return;
+    const { record, result } = saved;
+
+    logMembersChanged(record, result.added, result.removed, user);
+    if (result.added.length > 0) {
+      await saveDisplayNames(record.id, result.added);
+      await em.refresh(record);
     }
 
     res.status(200).json({
@@ -442,7 +516,8 @@ router.get("/:id", requireSuperuser, async (req: Request, res: Response): Promis
 
 // create or update
 router.post("/", requireSuperuser, async (req: Request, res: Response): Promise<void> => {
-  const { id, name, auids, managerAuids, notes } = req.body as AccessGrantUpsertRequest;
+  const { id, name, auids, loadedAuids, managerAuids, notes } =
+    req.body as AccessGrantUpsertRequest;
 
   if (typeof name !== "string" || name.trim().length === 0) {
     res.status(400).json({ status: "error", message: "name is required" });
@@ -459,58 +534,97 @@ router.post("/", requireSuperuser, async (req: Request, res: Response): Promise<
     res.status(400).json({ status: "error", message: "managerAuids must be an array of strings" });
     return;
   }
+  // loadedAuids is optional so older clients that do not send it replace the member list
+  const cleanedLoadedAuids = loadedAuids === undefined ? undefined : sanitizeAuids(loadedAuids);
+  if (cleanedLoadedAuids === null) {
+    res.status(400).json({ status: "error", message: "loadedAuids must be an array of strings" });
+    return;
+  }
   const cleanedNotes = typeof notes === "string" ? notes.trim() || undefined : undefined;
 
+  const requestUser = getUser(req);
+  const user = requestUser instanceof Error ? undefined : requestUser;
   const em = getORM().em;
 
   try {
     if (id) {
-      const record = await em.findOne(AccessGrant_db, { id: Number(id) });
-      if (record) {
-        record.auidDisplayNames = await updateDisplayNames(
-          record.auidDisplayNames ?? {},
-          [...(record.auids ?? []), ...(record.managerAuids ?? [])],
-          [...cleanedAuids, ...(cleanedManagerAuids ?? record.managerAuids ?? [])]
+      // The group is read, changed, and saved under a row lock, so a manager's change sent at
+      // the same time is not overwritten
+      const saved = await em.transactional(async (transactionEm) => {
+        const record = await transactionEm.findOne(
+          AccessGrant_db,
+          { id: Number(id) },
+          { lockMode: LockMode.PESSIMISTIC_WRITE }
         );
-        record.name = name.trim();
-        record.auids = cleanedAuids;
-        if (
+        if (!record) return null;
+        const previousAuids = record.auids ?? [];
+        const previousManagerAuids = record.managerAuids ?? [];
+        // The same managers in a different order are not a change
+        const managersChanged =
           cleanedManagerAuids !== undefined &&
-          cleanedManagerAuids.join(",") !== (record.managerAuids ?? []).join(",")
-        ) {
-          const user = getUser(req);
-          serverLogger.info(
-            {
-              logId: "accessGrantManagersChanged",
-              grantId: record.id,
-              grantName: record.name,
-              previousManagerAuids: record.managerAuids ?? [],
-              managerAuids: cleanedManagerAuids,
-            },
-            user instanceof Error ? undefined : user
-          );
-          record.managerAuids = cleanedManagerAuids;
-        }
+          [...cleanedManagerAuids].sort().join(",") !== [...previousManagerAuids].sort().join(",");
+        record.name = name.trim();
+        record.auids = applyMemberListEdit(
+          previousAuids,
+          cleanedLoadedAuids ?? previousAuids,
+          cleanedAuids
+        );
+        if (managersChanged) record.managerAuids = cleanedManagerAuids;
+        record.auidDisplayNames = displayNamesOfCurrentAuids(record);
         record.notes = cleanedNotes;
-        await em.persist(record).flush();
-        res.status(200).json({ status: "success", message: "Access group updated", data: record });
-      } else {
+        return { record, previousAuids, previousManagerAuids, managersChanged };
+      });
+      if (saved === null) {
         res.status(404).json({ status: "error", message: "Access group not found" });
+        return;
       }
+      const { record, previousAuids, previousManagerAuids, managersChanged } = saved;
+
+      const previousAuidSet = new Set(previousAuids);
+      const currentAuidSet = new Set(record.auids);
+      logMembersChanged(
+        record,
+        record.auids.filter((auid) => !previousAuidSet.has(auid)),
+        previousAuids.filter((auid) => !currentAuidSet.has(auid)),
+        user
+      );
+      if (managersChanged) {
+        serverLogger.info(
+          {
+            logId: "accessGrantManagersChanged",
+            grantId: record.id,
+            grantName: record.name,
+            previousManagerAuids,
+            managerAuids: record.managerAuids,
+          },
+          user
+        );
+      }
+      res.status(200).json({ status: "success", message: "Access group updated", data: record });
+      // Names are looked up after the response so a long list of new AUIDs does not delay it
+      void saveDisplayNames(record.id, auidsMissingDisplayNames(record));
     } else {
       const record = em.create(AccessGrant_db, {
         name: name.trim(),
         auids: cleanedAuids,
         managerAuids: cleanedManagerAuids ?? [],
-        auidDisplayNames: await updateDisplayNames(
-          {},
-          [],
-          [...cleanedAuids, ...(cleanedManagerAuids ?? [])]
-        ),
+        auidDisplayNames: {},
         notes: cleanedNotes,
       });
       await em.persist(record).flush();
+      serverLogger.info(
+        {
+          logId: "accessGrantCreated",
+          grantId: record.id,
+          grantName: record.name,
+          auids: record.auids,
+          managerAuids: record.managerAuids,
+        },
+        user
+      );
       res.status(201).json({ status: "success", message: "Access group created", data: record });
+      // Names are looked up after the response so a long list of new AUIDs does not delay it
+      void saveDisplayNames(record.id, auidsMissingDisplayNames(record));
     }
   } catch (e) {
     ConsoleLogger.error(e);
@@ -539,6 +653,17 @@ router.delete("/:id", requireSuperuser, async (req: Request, res: Response): Pro
       return;
     }
     await em.remove(record).flush();
+    const user = getUser(req);
+    serverLogger.info(
+      {
+        logId: "accessGrantDeleted",
+        grantId: record.id,
+        grantName: record.name,
+        auids: record.auids,
+        managerAuids: record.managerAuids,
+      },
+      user instanceof Error ? undefined : user
+    );
     res.status(200).json({ status: "success", message: "Access group deleted" });
   } catch (e) {
     ConsoleLogger.error(e);
@@ -590,13 +715,7 @@ export async function backfillAccessGrantDisplayNames(): Promise<void> {
   const currentRecords = await writeEm.find(AccessGrant_db, {});
   let updatedGroupCount = 0;
   for (const record of currentRecords) {
-    const newDisplayNames: Record<string, string> = {};
-    for (const auid of auidsMissingDisplayNames(record)) {
-      if (foundDisplayNames[auid]) newDisplayNames[auid] = foundDisplayNames[auid];
-    }
-    if (Object.keys(newDisplayNames).length === 0) continue;
-    record.auidDisplayNames = { ...(record.auidDisplayNames ?? {}), ...newDisplayNames };
-    updatedGroupCount++;
+    if (addFoundDisplayNames(record, foundDisplayNames)) updatedGroupCount++;
   }
   await writeEm.flush();
 

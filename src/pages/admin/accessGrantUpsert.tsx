@@ -447,6 +447,7 @@ const AuidTextListField: FunctionComponent<{
 export const EditAccessGrantRecord: FunctionComponent = () => {
   const [name, setName] = useState<string>("");
   const [auidsText, setAuidsText] = useState<string>("");
+  const [loadedAuids, setLoadedAuids] = useState<string[]>([]);
   const [managerAuidsText, setManagerAuidsText] = useState<string>("");
   const [displayNames, setDisplayNames] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<string>("");
@@ -468,6 +469,7 @@ export const EditAccessGrantRecord: FunctionComponent = () => {
         const data: AccessGrant = await response.json();
         setName(data.name);
         setAuidsText(data.auids.join(", "));
+        setLoadedAuids(data.auids);
         setManagerAuidsText((data.managerAuids ?? []).join(", "));
         setDisplayNames(data.auidDisplayNames ?? {});
         setNotes(data.notes ?? "");
@@ -495,6 +497,7 @@ export const EditAccessGrantRecord: FunctionComponent = () => {
       id: id ? parseInt(id, 10) : undefined,
       name: name.trim(),
       auids: toUniqueLowercaseAuids(parsedAuids.auids),
+      loadedAuids,
       managerAuids: toUniqueLowercaseAuids(parsedManagerAuids.auids),
       notes: notes.trim() || undefined,
     };
