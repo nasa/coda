@@ -20,6 +20,18 @@ export const parseAuidsInput = (raw: string): { auids: string[]; error: string |
   return { auids, error: null };
 };
 
+/** Lowercased AUIDs with repeats removed, in the order first listed (the server also lowercases) */
+export const toUniqueLowercaseAuids = (auids: string[]): string[] => [
+  ...new Set(auids.map((auid) => auid.toLowerCase())),
+];
+
+/** Appends AUIDs to the end of a comma-separated AUID list, dropping any trailing comma */
+export const appendAuidsToText = (auidsText: string, auidsToAppend: string[]): string => {
+  const existingText = auidsText.trim().replace(/,+$/, "").trim();
+  const appendedText = auidsToAppend.join(", ");
+  return existingText.length === 0 ? appendedText : `${existingText}, ${appendedText}`;
+};
+
 /** Directory search results for one query, kept with the query so stale results are not shown */
 type AuidPickerSearchState = {
   query: string;
@@ -249,17 +261,17 @@ export const AuidPicker: FunctionComponent<{
 
 /**
  * List of AUIDs with the directory name stored for each, sorted by name, with a remove
- * button per entry. AUIDs added before names were stored show only the AUID.
+ * button per entry when onRemove is given. AUIDs with no stored name show only the AUID.
  */
 export const AuidList: FunctionComponent<{
   auids: string[];
   displayNames: Record<string, string>;
-  onRemove: (auid: string) => void;
+  onRemove?: (auid: string) => void;
   /** Group or list name used in each remove button's accessible label */
-  listName: string;
+  listName?: string;
   emptyText: string;
 }> = ({ auids, displayNames, onRemove, listName, emptyText }) => {
-  if (auids.length === 0) return <p className={adminCommon.emptyState}>{emptyText}</p>;
+  if (auids.length === 0) return <p className={adminCommon.auidListEmpty}>{emptyText}</p>;
   const sortedAuids = [...auids].sort((first, second) =>
     (displayNames[first] ?? first).localeCompare(displayNames[second] ?? second)
   );
@@ -271,24 +283,171 @@ export const AuidList: FunctionComponent<{
             {displayNames[auid] ?? auid}
             {displayNames[auid] ? <span className={adminCommon.recordMeta}> {auid}</span> : null}
           </span>
-          <button
-            type="button"
-            className={adminCommon.deleteButton}
-            onClick={() => onRemove(auid)}
-            aria-label={`Remove ${displayNames[auid] ?? auid} (${auid}) from ${listName}`}
-          >
-            <FontAwesomeIcon icon={faTrashAlt} />
-          </button>
+          {onRemove ? (
+            <button
+              type="button"
+              className={adminCommon.deleteButton}
+              onClick={() => onRemove(auid)}
+              aria-label={`Remove ${displayNames[auid] ?? auid} (${auid}) from ${listName}`}
+            >
+              <FontAwesomeIcon icon={faTrashAlt} />
+            </button>
+          ) : null}
         </li>
       ))}
     </ul>
   );
 };
 
+/**
+ * Section whose content can be collapsed and expanded by clicking its heading. Starts
+ * expanded. Uses the native details element, so it works with the keyboard and screen readers.
+ */
+export const CollapsibleSection: FunctionComponent<{
+  heading: React.ReactNode;
+  className?: string;
+  children: React.ReactNode;
+}> = ({ heading, className, children }) => {
+  const [isExpanded, setIsExpanded] = useState<boolean>(true);
+  return (
+    <details
+      open={isExpanded}
+      onToggle={(event) => setIsExpanded(event.currentTarget.open)}
+      className={[adminCommon.collapsibleSection, className].filter(Boolean).join(" ")}
+    >
+      <summary className={adminCommon.collapsibleSectionHeading}>{heading}</summary>
+      <div className={adminCommon.collapsibleSectionContent}>{children}</div>
+    </details>
+  );
+};
+
+/**
+ * AUID list section of the access group form. AUIDs are added either by searching the
+ * directory (choosing a match appends its AUID to the list text) or by editing the
+ * comma-separated list text directly, which adds or removes many AUIDs at once. Below, the
+ * current list shows the stored name for each AUID with a remove button. AUIDs typed into
+ * the text have no name until the group is saved, when the server looks them up.
+ */
+const AuidTextListField: FunctionComponent<{
+  fieldId: string;
+  heading: string;
+  description?: React.ReactNode;
+  /** Plural noun for the listed users, for example "members" */
+  listNoun: string;
+  auidsText: string;
+  onAuidsTextChange: (auidsText: string) => void;
+  displayNames: Record<string, string>;
+  onDisplayNamesFound: (displayNames: Record<string, string>) => void;
+  emptyText: string;
+}> = ({
+  fieldId,
+  heading,
+  description,
+  listNoun,
+  auidsText,
+  onAuidsTextChange,
+  displayNames,
+  onDisplayNamesFound,
+  emptyText,
+}) => {
+  const parsed = useMemo(() => parseAuidsInput(auidsText), [auidsText]);
+  const listedAuids = useMemo(() => toUniqueLowercaseAuids(parsed.auids), [parsed]);
+  const unnamedAuidCount = listedAuids.filter((auid) => !displayNames[auid]).length;
+
+  return (
+    <section className={adminCommon.auidListField} aria-labelledby={`${fieldId}-heading`}>
+      <div>
+        <h3 id={`${fieldId}-heading`} className={adminCommon.subsectionHeading}>
+          {heading}
+        </h3>
+        {description ? <p className={adminCommon.formHint}>{description}</p> : null}
+      </div>
+
+      <div className={adminCommon.formGroup}>
+        <label htmlFor={`${fieldId}-search`} className={adminCommon.formLabel}>
+          Search the directory
+        </label>
+        <AuidPicker
+          inputId={`${fieldId}-search`}
+          existingAuids={listedAuids}
+          onAdd={(addedAuids, addedDisplayNames) => {
+            onAuidsTextChange(appendAuidsToText(auidsText, addedAuids));
+            onDisplayNamesFound(addedDisplayNames);
+          }}
+          describedBy={`${fieldId}-search-hint`}
+        />
+        <span id={`${fieldId}-search-hint`} className={adminCommon.formHint}>
+          Search by first name, last name, <code>last name, first name</code>, or AUID and choose a
+          match to add one user.
+        </span>
+      </div>
+
+      <div className={adminCommon.choiceDivider} aria-hidden="true">
+        or
+      </div>
+
+      <div className={adminCommon.formGroup}>
+        <label htmlFor={fieldId} className={adminCommon.formLabel}>
+          Edit the AUID list
+        </label>
+        <textarea
+          id={fieldId}
+          value={auidsText}
+          onChange={(e) => onAuidsTextChange(e.target.value)}
+          onBlur={() => {
+            if (!parsed.error) onAuidsTextChange(listedAuids.join(", "));
+          }}
+          className={adminCommon.formTextarea}
+          rows={3}
+          spellCheck={false}
+          aria-invalid={parsed.error !== null}
+          aria-describedby={`${fieldId}-format ${fieldId}-status`}
+        />
+        <span id={`${fieldId}-format`} className={adminCommon.formHint}>
+          Separate AUIDs with commas, for example <code>narmstra, ealdrin</code>. Add or remove
+          several at once by editing the list.
+        </span>
+        <span id={`${fieldId}-status`} className={adminCommon.statusErrorMessage}>
+          {parsed.error}
+        </span>
+      </div>
+
+      <CollapsibleSection
+        heading={`Current ${listNoun} (${parsed.error ? "?" : listedAuids.length})`}
+        className={adminCommon.auidListDisplay}
+      >
+        {parsed.error ? (
+          <p className={adminCommon.auidListEmpty}>
+            Fix the AUID list above to see the current {listNoun}.
+          </p>
+        ) : (
+          <>
+            {unnamedAuidCount > 0 ? (
+              <span className={adminCommon.formHint}>
+                {unnamedAuidCount} with no name yet. Names are looked up in the directory when the
+                group is saved.
+              </span>
+            ) : null}
+            <AuidList
+              auids={listedAuids}
+              displayNames={displayNames}
+              onRemove={(removedAuid) =>
+                onAuidsTextChange(listedAuids.filter((auid) => auid !== removedAuid).join(", "))
+              }
+              listName={`the ${listNoun}`}
+              emptyText={emptyText}
+            />
+          </>
+        )}
+      </CollapsibleSection>
+    </section>
+  );
+};
+
 export const EditAccessGrantRecord: FunctionComponent = () => {
   const [name, setName] = useState<string>("");
-  const [auids, setAuids] = useState<string[]>([]);
-  const [managerAuids, setManagerAuids] = useState<string[]>([]);
+  const [auidsText, setAuidsText] = useState<string>("");
+  const [managerAuidsText, setManagerAuidsText] = useState<string>("");
   const [displayNames, setDisplayNames] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<string>("");
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -308,8 +467,8 @@ export const EditAccessGrantRecord: FunctionComponent = () => {
         if (!response.ok) return;
         const data: AccessGrant = await response.json();
         setName(data.name);
-        setAuids(data.auids);
-        setManagerAuids(data.managerAuids ?? []);
+        setAuidsText(data.auids.join(", "));
+        setManagerAuidsText((data.managerAuids ?? []).join(", "));
         setDisplayNames(data.auidDisplayNames ?? {});
         setNotes(data.notes ?? "");
       }
@@ -322,11 +481,21 @@ export const EditAccessGrantRecord: FunctionComponent = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
+    const parsedAuids = parseAuidsInput(auidsText);
+    const parsedManagerAuids = parseAuidsInput(managerAuidsText);
+    if (parsedAuids.error) {
+      setSubmitError(`AUIDs: ${parsedAuids.error}`);
+      return;
+    }
+    if (parsedManagerAuids.error) {
+      setSubmitError(`Managers: ${parsedManagerAuids.error}`);
+      return;
+    }
     const data: AccessGrantUpsertRequest = {
       id: id ? parseInt(id, 10) : undefined,
       name: name.trim(),
-      auids,
-      managerAuids,
+      auids: toUniqueLowercaseAuids(parsedAuids.auids),
+      managerAuids: toUniqueLowercaseAuids(parsedManagerAuids.auids),
       notes: notes.trim() || undefined,
     };
     const res = await fetch(`/api/v1/db/accessGrants`, {
@@ -376,65 +545,31 @@ export const EditAccessGrantRecord: FunctionComponent = () => {
                 </span>
               </div>
 
-              <div className={adminCommon.formGroup}>
-                <label htmlFor="auids" className={adminCommon.formLabel}>
-                  AUIDs ({auids.length})
-                </label>
-                <AuidPicker
-                  inputId="auids"
-                  existingAuids={auids}
-                  onAdd={(addedAuids, addedDisplayNames) => {
-                    setAuids((previous) => [...previous, ...addedAuids]);
-                    addDisplayNames(addedDisplayNames);
-                  }}
-                  describedBy="auids-format"
-                />
-                <span id="auids-format" className={adminCommon.formHint}>
-                  Search by first name, last name, <code>last name, first name</code>, or AUID and
-                  choose a match, or type AUIDs separated by commas, for example{" "}
-                  <code>narmstra, ealdrin</code>, and press Enter.
-                </span>
-                <AuidList
-                  auids={auids}
-                  displayNames={displayNames}
-                  onRemove={(auid) =>
-                    setAuids((previous) => previous.filter((existing) => existing !== auid))
-                  }
-                  listName="the group"
-                  emptyText="No AUIDs in this group."
-                />
-              </div>
+              <AuidTextListField
+                fieldId="auids"
+                heading="Group Members"
+                description="Users who can view restricted media linked to this group."
+                listNoun="members"
+                auidsText={auidsText}
+                onAuidsTextChange={setAuidsText}
+                displayNames={displayNames}
+                onDisplayNamesFound={addDisplayNames}
+                emptyText="No members in this group."
+              />
 
-              <div className={adminCommon.formGroup}>
-                <label htmlFor="managerAuids" className={adminCommon.formLabel}>
-                  Managers (optional, {managerAuids.length})
-                </label>
-                <AuidPicker
-                  inputId="managerAuids"
-                  existingAuids={managerAuids}
-                  onAdd={(addedAuids, addedDisplayNames) => {
-                    setManagerAuids((previous) => [...previous, ...addedAuids]);
-                    addDisplayNames(addedDisplayNames);
-                  }}
-                  describedBy="managerAuids-format"
-                />
-                <span id="managerAuids-format" className={adminCommon.formHint}>
-                  Users who may add and remove AUIDs in this group from the Restricted Video Access
-                  page. Managers cannot rename or delete the group. Superusers can always manage
-                  every group.
-                </span>
-                <AuidList
-                  auids={managerAuids}
-                  displayNames={displayNames}
-                  onRemove={(auid) =>
-                    setManagerAuids((previous) => previous.filter((existing) => existing !== auid))
-                  }
-                  listName="the managers"
-                  emptyText="No managers."
-                />
-              </div>
+              <AuidTextListField
+                fieldId="managerAuids"
+                heading="Managers (optional)"
+                description="Users who may add and remove members of this group from the Restricted Video Access page. Managers cannot rename or delete the group. Superusers can always manage every group."
+                listNoun="managers"
+                auidsText={managerAuidsText}
+                onAuidsTextChange={setManagerAuidsText}
+                displayNames={displayNames}
+                onDisplayNamesFound={addDisplayNames}
+                emptyText="No managers for this group."
+              />
 
-              <div className={adminCommon.formGroup}>
+              <div className={`${adminCommon.formGroup} ${adminCommon.separatedFormGroup}`}>
                 <label htmlFor="notes" className={adminCommon.formLabel}>
                   Notes (optional)
                 </label>

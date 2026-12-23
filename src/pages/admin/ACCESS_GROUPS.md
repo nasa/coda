@@ -33,13 +33,27 @@ Superusers are always treated as members and managers of every group
 ## Pages
 
 - **Access Groups** (`/admin/accessGrants`, `/admin/accessGrantUpsert`) — superuser only.
-  Create, edit, and delete groups. The edit form has an AUIDs field and a "Managers" field,
-  each an `AuidPicker` above an `AuidList`. Changes are saved when the form is submitted.
+  Create, edit, and delete groups. The edit form has a "Group Members" section and a
+  "Managers (optional)" section (`AuidTextListField`), each laid out the same way:
+  - Two labeled ways to add, separated by an "or" divider: "Search the directory" (an
+    `AuidPicker`; choosing a match appends its AUID to the list text with `appendAuidsToText`)
+    and "Edit the AUID list" (a comma-separated textarea, so many AUIDs can be added or
+    removed at once).
+  - Below, in a separate shaded box, "Current members" / "Current managers" with a count and
+    an `AuidList` showing the stored name and a remove button for each AUID. Removing an AUID
+    rewrites the list text. Clicking the "Current ..." heading collapses or expands the list
+    (`CollapsibleSection`, a native `details` element that starts expanded).
+  - On blur and on submit the list is lowercased and repeats removed
+    (`toUniqueLowercaseAuids`). A malformed list (see `parseAuidsInput`) blocks submit and
+    hides the current list. AUIDs typed into the text have no name until the form is
+    submitted, when the server looks them up. Changes are saved when the form is submitted.
 - **Restricted Video Access** (`/admin/restrictedVideoAccess`) — superusers and group
   managers. Lists only the groups the current user manages (all groups for a superuser).
   Each group has an "Add AUIDs" `AuidPicker`; choosing a match sends the PATCH right away.
-  Members are shown in an `AuidList` with a remove button per member. Users who manage no groups are redirected to `/`. The `/admin`
-  index is superuser-only, so managers must be given the direct URL. The "← Admin" back
+  Members are shown in an `AuidList` with a remove button per member, inside a
+  `CollapsibleSection` whose "N AUIDs with access" heading collapses or expands the list. Users who manage no groups are redirected to `/`. The `/admin`
+  index is superuser-only, so managers must be given the direct URL. On the `/admin` index,
+  both pages are in the "Permission Management" section, before System Management. The "← Admin" back
   link only appears for superusers.
 
 ## AUID search (AD proxy)
@@ -57,6 +71,9 @@ by both pages.
   pasting a list still works. When matches are listed and none is chosen, Enter asks the
   user to choose one, so a name is not added as an AUID by mistake.
 - `AuidList` sorts entries by display name. AUIDs with no stored name show only the AUID.
+  The remove button per entry is shown only when `onRemove` is passed (both pages pass it).
+  An empty list shows its empty text in one muted row styled like a list row
+  (`auidListEmpty`), so it does not stand out more than a full list.
 
 The browser never calls the AD proxy directly. `GET /directorySearch?q=` calls the EMSS AD
 proxy (`AD_PROXY_URL`, default `https://emss-labs.fit.nasa.gov/ad-proxy`) with
@@ -81,10 +98,23 @@ proxy (`AD_PROXY_URL`, default `https://emss-labs.fit.nasa.gov/ad-proxy`) with
 
 Display names are looked up on the server, not taken from the browser. When AUIDs are added
 (PATCH members, or POST create/update), `updateDisplayNames` looks up each newly added AUID
-one at a time and stores its name in `auidDisplayNames`; names of removed AUIDs are dropped.
-The AD proxy is rate limited (10 requests/second, burst 20), so if a lookup fails the
-remaining AUIDs are saved without a name. AUIDs added before this column existed have no
-name until they are removed and added again.
+and stores its name in `auidDisplayNames`; names of removed AUIDs are dropped.
+
+`lookUpDisplayNames` does the exact AUID lookups one at a time, starting at most one every
+100 ms, because the AD proxy is rate limited (10 requests/second, burst 20) and a pasted list
+can hold many AUIDs. If a lookup fails, it stops and the remaining AUIDs are saved without a
+name. A request that adds 50 AUIDs therefore takes about 5 seconds.
+
+### Startup display name audit
+
+`backfillAccessGrantDisplayNames` runs once when the API server starts listening (skipped
+when `OFFLINE_MODE=true`). It collects every AUID in any group's `auids` or `managerAuids`
+that has no stored name (`auidsMissingDisplayNames`), looks each one up once even if it is in
+several groups, then re-reads the groups and adds the names found to every group that still
+lists the AUID with no name. The re-read keeps edits saved while the lookups ran. It writes a
+summary to the console log. AUIDs not in the directory, and any left when the directory
+becomes unavailable, stay without a name and are tried again at the next startup. Failures
+are logged and do not stop the server.
 
 ## API (`/api/v1/db/accessGrants`)
 
@@ -131,7 +161,9 @@ or changes the date in CODA. No cache needs to be cleared.
 ## Tests
 
 - Access grants route spec: `sanitizeAuids`, `userIsInGrant`, `userCanManageGrant`, `applyMemberChange`,
-  `toDirectoryUser`, `directoryUserMatchesAllWords`, `toDisplayNameQuery`, and
-  `searchDirectory`/`updateDisplayNames`
-  with the AD proxy request mocked.
-- Access grant upsert page spec: `parseAuidsInput`.
+  `toDirectoryUser`, `directoryUserMatchesAllWords`, `toDisplayNameQuery`,
+  `searchDirectory`/`updateDisplayNames`/`lookUpDisplayNames` (including the 100 ms spacing)
+  with the AD proxy request mocked, `auidsMissingDisplayNames`, and
+  `backfillAccessGrantDisplayNames` with the ORM mocked.
+- Access grant upsert page spec: `parseAuidsInput`, `toUniqueLowercaseAuids`,
+  `appendAuidsToText`.

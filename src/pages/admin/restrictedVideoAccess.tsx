@@ -2,7 +2,7 @@ import { FunctionComponent, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { getCurrentUser } from "packages/getCurrentUser";
 import { isSuperuser } from "utils/user";
-import { AuidList, AuidPicker } from "./accessGrantUpsert";
+import { AuidList, AuidPicker, CollapsibleSection } from "./accessGrantUpsert";
 import adminCommon from "./adminCommon.module.css";
 
 /**
@@ -132,16 +132,18 @@ const RestrictedVideoAccess: FunctionComponent = () => {
                   ) : null}
                 </div>
 
-                <h3 className={adminCommon.formLabel} style={{ marginTop: "16px" }}>
-                  {grant.auids.length} AUID{grant.auids.length === 1 ? "" : "s"} with access
-                </h3>
-                <AuidList
-                  auids={grant.auids}
-                  displayNames={grant.auidDisplayNames ?? {}}
-                  onRemove={(auid) => handleRemove(grant, auid)}
-                  listName={grant.name}
-                  emptyText="No AUIDs in this group."
-                />
+                <CollapsibleSection
+                  heading={`${grant.auids.length} AUID${grant.auids.length === 1 ? "" : "s"} with access`}
+                  className={adminCommon.memberListCollapsible}
+                >
+                  <AuidList
+                    auids={grant.auids}
+                    displayNames={grant.auidDisplayNames ?? {}}
+                    onRemove={(auid) => handleRemove(grant, auid)}
+                    listName={grant.name}
+                    emptyText="No AUIDs in this group."
+                  />
+                </CollapsibleSection>
               </div>
             </section>
           );

@@ -5,6 +5,7 @@ import { Server as SocketServer } from "socket.io";
 import { globalValues } from "./global";
 import { setupSocketIO } from "./sockets";
 import { startSpacetrackScheduler, stopSpacetrackScheduler } from "./spacetrackScheduler";
+import { backfillAccessGrantDisplayNames } from "./routes/db/accessGrants";
 import serverLogger from "utils/logging/serverLogger";
 import { ConsoleLogger } from "../../utils/logging/consoleLogger";
 import config from "server/database/mikro-orm.config";
@@ -50,6 +51,11 @@ server.listen(3001, listenHost, () => {
   } else {
     // Start Space-Track TLE update scheduler
     void startSpacetrackScheduler();
+
+    // Fill in directory names for access group AUIDs that have none
+    backfillAccessGrantDisplayNames().catch((e) =>
+      ConsoleLogger.error("Access group display name audit failed:", e)
+    );
   }
 });
 

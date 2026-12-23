@@ -213,11 +213,39 @@ export const searchDirectory = async (query: string): Promise<DirectoryUserSearc
   };
 };
 
+/** The AD proxy allows 10 requests per second, so exact AUID lookups start at most this often */
+const DIRECTORY_LOOKUP_INTERVAL_MS = 100;
+
+/**
+ * Looks up the directory name of each AUID, one at a time and no faster than the AD proxy's
+ * rate limit, so a long list of AUIDs does not exhaust its burst allowance. AUIDs not in the
+ * directory are left out. If the directory becomes unavailable, the names found so far are
+ * returned with stoppedEarly set.
+ */
+export const lookUpDisplayNames = async (
+  auids: string[]
+): Promise<{ displayNames: Record<string, string>; stoppedEarly: boolean }> => {
+  const displayNames: Record<string, string> = {};
+  let previousLookupStartedAt = 0;
+  for (const auid of auids) {
+    const waitMs = previousLookupStartedAt + DIRECTORY_LOOKUP_INTERVAL_MS - Date.now();
+    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+    previousLookupStartedAt = Date.now();
+    try {
+      const directoryUser = await lookUpDirectoryUser(auid);
+      if (directoryUser) displayNames[auid] = directoryUser.displayName;
+    } catch (e) {
+      ConsoleLogger.warn(`Access group display names: directory lookup stopped at ${auid}: ${e}`);
+      return { displayNames, stoppedEarly: true };
+    }
+  }
+  return { displayNames, stoppedEarly: false };
+};
+
 /**
  * Returns the stored display names for the AUIDs still in the group, plus directory
- * names for AUIDs that were just added. Lookups run one at a time because the AD proxy
- * is rate limited; if the directory becomes unavailable, the remaining AUIDs are saved
- * without a name.
+ * names for AUIDs that were just added. If the directory becomes unavailable, the
+ * remaining AUIDs are saved without a name.
  */
 export const updateDisplayNames = async (
   previousDisplayNames: Record<string, string>,
@@ -230,16 +258,17 @@ export const updateDisplayNames = async (
     if (previousDisplayNames[auid]) displayNames[auid] = previousDisplayNames[auid];
   }
   const addedAuids = [...new Set(currentAuids)].filter((auid) => !previousAuidSet.has(auid));
-  for (const auid of addedAuids) {
-    try {
-      const directoryUser = await lookUpDirectoryUser(auid);
-      if (directoryUser) displayNames[auid] = directoryUser.displayName;
-    } catch (e) {
-      ConsoleLogger.warn(`Access group display names: directory lookup stopped at ${auid}: ${e}`);
-      break;
-    }
-  }
-  return displayNames;
+  const lookupResult = await lookUpDisplayNames(addedAuids);
+  return { ...displayNames, ...lookupResult.displayNames };
+};
+
+/** AUIDs in a group's member or manager list that have no stored display name */
+export const auidsMissingDisplayNames = (
+  grant: Pick<AccessGrant, "auids" | "managerAuids" | "auidDisplayNames">
+): string[] => {
+  const displayNames = grant.auidDisplayNames ?? {};
+  const allAuids = new Set([...(grant.auids ?? []), ...(grant.managerAuids ?? [])]);
+  return [...allAuids].filter((auid) => !displayNames[auid]);
 };
 
 const toManagedAccessGrant = (record: AccessGrant_db): ManagedAccessGrant => ({
@@ -533,6 +562,53 @@ export async function getAccessGrantsList(): Promise<AccessGrantListItem[]> {
     managerCount: Array.isArray(r.managerAuids) ? r.managerAuids.length : 0,
     notes: r.notes,
   }));
+}
+
+/**
+ * Startup audit: looks up directory names for every AUID in any access group that has no
+ * stored name (for example, AUIDs added before names were stored, or added while the
+ * directory was unavailable) and saves them. Each AUID is looked up once even if it is in
+ * several groups. AUIDs not in the directory, and any left when the directory becomes
+ * unavailable, stay without a name and are tried again at the next startup.
+ */
+export async function backfillAccessGrantDisplayNames(): Promise<void> {
+  const readEm = getORM().em.fork();
+  const records = await readEm.find(AccessGrant_db, {});
+  const missingAuids = [...new Set(records.flatMap(auidsMissingDisplayNames))];
+  if (missingAuids.length === 0) {
+    ConsoleLogger.info("Access group display names: every AUID has a stored name");
+    return;
+  }
+
+  ConsoleLogger.info(
+    `Access group display names: looking up ${missingAuids.length} AUID(s) with no stored name`
+  );
+  const { displayNames: foundDisplayNames, stoppedEarly } = await lookUpDisplayNames(missingAuids);
+
+  // Re-read the groups after the lookups so edits saved while they ran are kept
+  const writeEm = getORM().em.fork();
+  const currentRecords = await writeEm.find(AccessGrant_db, {});
+  let updatedGroupCount = 0;
+  for (const record of currentRecords) {
+    const newDisplayNames: Record<string, string> = {};
+    for (const auid of auidsMissingDisplayNames(record)) {
+      if (foundDisplayNames[auid]) newDisplayNames[auid] = foundDisplayNames[auid];
+    }
+    if (Object.keys(newDisplayNames).length === 0) continue;
+    record.auidDisplayNames = { ...(record.auidDisplayNames ?? {}), ...newDisplayNames };
+    updatedGroupCount++;
+  }
+  await writeEm.flush();
+
+  ConsoleLogger.info(
+    `Access group display names: found ${Object.keys(foundDisplayNames).length} of ${
+      missingAuids.length
+    } name(s), updated ${updatedGroupCount} group(s)${
+      stoppedEarly
+        ? "; the directory became unavailable, the rest will be tried at next startup"
+        : ""
+    }`
+  );
 }
 
 /**

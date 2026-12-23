@@ -1,7 +1,11 @@
 import { EmssUser } from "@emss/oauth2-proxy-common";
 import fetchWithTimeout from "utils/fetch-with-timeout";
+import { getORM } from "server/express/global";
 import {
   applyMemberChange,
+  auidsMissingDisplayNames,
+  backfillAccessGrantDisplayNames,
+  lookUpDisplayNames,
   directoryUserMatchesAllWords,
   sanitizeAuids,
   searchDirectory,
@@ -14,6 +18,8 @@ import {
 
 vi.mock("utils/fetch-with-timeout", () => ({ default: vi.fn() }));
 const mockedFetchWithTimeout = vi.mocked(fetchWithTimeout);
+vi.mock("server/express/global", () => ({ getORM: vi.fn() }));
+const mockedGetORM = vi.mocked(getORM);
 
 const createAdProxyUser = (auid: string, givenName: string, surname: string) => ({
   auid,
@@ -356,5 +362,122 @@ describe("directory lookups through the AD proxy", () => {
     const displayNames = await updateDisplayNames({}, [], ["ealdrin", "mcollins", "narmstra"]);
     expect(displayNames).toEqual({});
     expect(mockedFetchWithTimeout).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("auidsMissingDisplayNames", () => {
+  it("lists member and manager AUIDs with no stored name, once each", () => {
+    expect(
+      auidsMissingDisplayNames({
+        auids: ["narmstra", "ealdrin", "mcollins"],
+        managerAuids: ["mcollins", "gkranz"],
+        auidDisplayNames: { narmstra: "Armstrong, Neil", ealdrin: "" },
+      })
+    ).toEqual(["ealdrin", "mcollins", "gkranz"]);
+  });
+});
+
+describe("startup display name audit", () => {
+  const originalEnvironment = { ...process.env };
+
+  beforeEach(() => {
+    process.env.AD_PROXY_URL = "https://ad-proxy.example.com/ad-proxy";
+    process.env.EMSS_TOKEN = "test-emss-token";
+    delete process.env.OFFLINE_MODE;
+    mockedFetchWithTimeout.mockReset();
+    mockedGetORM.mockReset();
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnvironment };
+  });
+
+  /** Mocks the ORM so the first fork reads readRecords and the second reads writeRecords */
+  const mockAccessGrantRecords = (
+    readRecords: Partial<AccessGrant>[],
+    writeRecords: Partial<AccessGrant>[]
+  ) => {
+    const flush = vi.fn();
+    const forks = [readRecords, writeRecords].map((records) => ({
+      find: vi.fn().mockResolvedValue(records),
+      flush,
+    }));
+    const fork = vi.fn();
+    forks.forEach((forkedEm) => fork.mockReturnValueOnce(forkedEm));
+    mockedGetORM.mockReturnValue({ em: { fork } } as unknown as ReturnType<typeof getORM>);
+    return { flush };
+  };
+
+  it("looks up each unnamed AUID once and saves the names on every group listing it", async () => {
+    mockAdProxy({
+      ealdrin: createAdProxyUser("ealdrin", "Edwin", "Aldrin"),
+      mcollins: createAdProxyUser("mcollins", "Michael", "Collins"),
+    });
+    const groups = (): Partial<AccessGrant>[] => [
+      {
+        id: 1,
+        auids: ["narmstra", "ealdrin"],
+        managerAuids: ["mcollins"],
+        auidDisplayNames: { narmstra: "Armstrong, Neil" },
+      },
+      { id: 2, auids: ["ealdrin", "notindirectory"], managerAuids: [], auidDisplayNames: {} },
+    ];
+    const writeRecords = groups();
+    const { flush } = mockAccessGrantRecords(groups(), writeRecords);
+
+    await backfillAccessGrantDisplayNames();
+
+    // ealdrin, mcollins, and notindirectory are each looked up once
+    expect(mockedFetchWithTimeout).toHaveBeenCalledTimes(3);
+    expect(writeRecords[0].auidDisplayNames).toEqual({
+      narmstra: "Armstrong, Neil",
+      ealdrin: "Aldrin, Edwin (JSC-XX000)[EXAMPLE CONTRACTOR, LLC]",
+      mcollins: "Collins, Michael (JSC-XX000)[EXAMPLE CONTRACTOR, LLC]",
+    });
+    expect(writeRecords[1].auidDisplayNames).toEqual({
+      ealdrin: "Aldrin, Edwin (JSC-XX000)[EXAMPLE CONTRACTOR, LLC]",
+    });
+    expect(flush).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps edits saved while the lookups ran", async () => {
+    mockAdProxy({ ealdrin: createAdProxyUser("ealdrin", "Edwin", "Aldrin") });
+    // By the time names are written, ealdrin was removed and narmstra was added with a name
+    const writeRecord: Partial<AccessGrant> = {
+      id: 1,
+      auids: ["narmstra"],
+      managerAuids: [],
+      auidDisplayNames: { narmstra: "Armstrong, Neil" },
+    };
+    mockAccessGrantRecords(
+      [{ id: 1, auids: ["ealdrin"], managerAuids: [], auidDisplayNames: {} }],
+      [writeRecord]
+    );
+
+    await backfillAccessGrantDisplayNames();
+
+    expect(writeRecord.auidDisplayNames).toEqual({ narmstra: "Armstrong, Neil" });
+  });
+
+  it("makes no directory requests when every AUID has a name", async () => {
+    mockAccessGrantRecords(
+      [{ id: 1, auids: ["narmstra"], managerAuids: [], auidDisplayNames: { narmstra: "N" } }],
+      []
+    );
+    await backfillAccessGrantDisplayNames();
+    expect(mockedFetchWithTimeout).not.toHaveBeenCalled();
+  });
+
+  it("starts lookups no faster than the AD proxy rate limit", async () => {
+    const lookupStartTimes: number[] = [];
+    mockedFetchWithTimeout.mockImplementation(async () => {
+      lookupStartTimes.push(Date.now());
+      return jsonResponse(404, { error: "not found" });
+    });
+    await lookUpDisplayNames(["one", "two", "three"]);
+    expect(lookupStartTimes).toHaveLength(3);
+    // Allow a few milliseconds for timer imprecision
+    expect(lookupStartTimes[1] - lookupStartTimes[0]).toBeGreaterThanOrEqual(95);
+    expect(lookupStartTimes[2] - lookupStartTimes[1]).toBeGreaterThanOrEqual(95);
   });
 });

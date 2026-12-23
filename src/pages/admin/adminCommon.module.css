@@ -600,6 +600,90 @@
   font-size: 0.9rem;
 }
 
+/* Access group form: AUID list sections with either/or add fields above the current list */
+.separatedFormGroup {
+  padding-top: 20px;
+  border-top: 1px solid var(--lighter-grey);
+}
+
+.auidListField {
+  padding-top: 20px;
+  border-top: 1px solid var(--lighter-grey);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.subsectionHeading {
+  margin: 0 0 4px;
+  font-size: 1.05rem;
+  color: white;
+}
+
+.choiceDivider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #64748b;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.choiceDivider::before,
+.choiceDivider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--dark-grey);
+}
+
+.auidListDisplay {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: var(--panelRadius);
+  background: var(--light-grey);
+}
+
+/* Collapsible section: a details element whose summary heading toggles the content */
+.collapsibleSection {
+  display: flex;
+  flex-direction: column;
+}
+
+.collapsibleSectionHeading {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  cursor: pointer;
+  user-select: none;
+}
+
+.collapsibleSectionHeading:hover {
+  color: white;
+}
+
+.collapsibleSectionContent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.memberListCollapsible {
+  margin-top: 16px;
+}
+
+/* Empty AUID list, styled like a list row so it does not stand out more than a full list */
+.auidListEmpty {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--lighter-grey);
+  border-radius: var(--panelRadius);
+  background: var(--nearly-black);
+  color: #64748b;
+  font-size: 0.9rem;
+}
+
 /* Grouped Records by Date */
 .dateGroup {
   margin-bottom: 12px;
