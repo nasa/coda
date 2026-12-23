@@ -7,24 +7,25 @@ This document covers the data model, the two admin pages, the API, and the permi
 
 Table `access_grant_db` (entity `AccessGrant_db`, global type `AccessGrant`):
 
-| Column          | Type    | Meaning                                                              |
-| --------------- | ------- | -------------------------------------------------------------------- |
-| `id`            | serial  | Primary key                                                          |
-| `name`          | text    | Display name, shown in the media override form's group dropdown      |
-| `auids`         | jsonb   | Lowercased LaunchPad AUIDs allowed to view media linked to the group |
-| `manager_auids` | jsonb   | Lowercased AUIDs of non-superusers allowed to edit `auids`           |
-| `notes`         | text    | Optional free-form notes                                             |
+| Column               | Type   | Meaning                                                              |
+| -------------------- | ------ | -------------------------------------------------------------------- |
+| `id`                 | serial | Primary key                                                          |
+| `name`               | text   | Display name, shown in the media override form's group dropdown      |
+| `auids`              | jsonb  | Lowercased LaunchPad AUIDs allowed to view media linked to the group |
+| `manager_auids`      | jsonb  | Lowercased AUIDs of non-superusers allowed to edit `auids`           |
+| `auid_display_names` | jsonb  | Map of AUID to directory display name, for AUIDs in either list      |
+| `notes`              | text   | Optional free-form notes                                             |
 
 A media override with `visibility: "restricted"` points to one group through
 `media_override_db.access_grant_id`. Overrides with no group are public.
 
 ## Roles
 
-| Who                      | How identified                                       | Can do                                                                  |
-| ------------------------ | ---------------------------------------------------- | ----------------------------------------------------------------------- |
-| Superuser                | `EMSS-Superuser` or `CODA-Superuser` LaunchPad role   | Everything: create, rename, delete groups; set members; assign managers |
-| Group manager            | AUID is in the group's `managerAuids`                | Add and remove members (`auids`) of that group only                     |
-| Group member             | AUID is in the group's `auids`                       | View restricted media linked to the group                               |
+| Who           | How identified                                      | Can do                                                                  |
+| ------------- | --------------------------------------------------- | ----------------------------------------------------------------------- |
+| Superuser     | `EMSS-Superuser` or `CODA-Superuser` LaunchPad role | Everything: create, rename, delete groups; set members; assign managers |
+| Group manager | AUID is in the group's `managerAuids`               | Add and remove members (`auids`) of that group only                     |
+| Group member  | AUID is in the group's `auids`                      | View restricted media linked to the group                               |
 
 Superusers are always treated as members and managers of every group
 (`userIsInGrant`, `userCanManageGrant` in the access grants route module).
@@ -32,27 +33,73 @@ Superusers are always treated as members and managers of every group
 ## Pages
 
 - **Access Groups** (`/admin/accessGrants`, `/admin/accessGrantUpsert`) — superuser only.
-  Create, edit, and delete groups. The edit form has a "Managers" field where the
-  superuser assigns group managers by AUID.
+  Create, edit, and delete groups. The edit form has an AUIDs field and a "Managers" field,
+  each an `AuidPicker` above an `AuidList`. Changes are saved when the form is submitted.
 - **Restricted Video Access** (`/admin/restrictedVideoAccess`) — superusers and group
   managers. Lists only the groups the current user manages (all groups for a superuser).
-  Each group has an "Add AUIDs" input (comma-separated, parsed by `parseAuidsInput`) and a
-  remove button per member. Users who manage no groups are redirected to `/`. The `/admin`
+  Each group has an "Add AUIDs" `AuidPicker`; choosing a match sends the PATCH right away.
+  Members are shown in an `AuidList` with a remove button per member. Users who manage no groups are redirected to `/`. The `/admin`
   index is superuser-only, so managers must be given the direct URL. The "← Admin" back
   link only appears for superusers.
 
+## AUID search (AD proxy)
+
+`AuidPicker` and `AuidList` are exported from the access group edit form module and used
+by both pages.
+
+- `AuidPicker` searches as the user types (at least 2 characters, 300 ms debounce) and lists
+  each match's display name and AUID. Arrow keys and Enter, or a click, choose a match.
+  Matches already in the list are shown as "already added" and cannot be chosen.
+- All text of 2 or more characters is searched, including text with commas, so
+  "last name, first name" works. When the search finds no matches (or the directory is
+  unavailable), Enter adds the text as comma-separated AUIDs (parsed by `parseAuidsInput`);
+  a list of AUIDs such as `narmstra, ealdrin` finds no single user matching every word, so
+  pasting a list still works. When matches are listed and none is chosen, Enter asks the
+  user to choose one, so a name is not added as an AUID by mistake.
+- `AuidList` sorts entries by display name. AUIDs with no stored name show only the AUID.
+
+The browser never calls the AD proxy directly. `GET /directorySearch?q=` calls the EMSS AD
+proxy (`AD_PROXY_URL`, default `https://emss-labs.fit.nasa.gov/ad-proxy`) with
+`x-api-key: EMSS_TOKEN` and `x-emss-app: coda`:
+
+- A single word that looks like an AUID is also looked up exactly (`/users/{auid}`), and that
+  match is listed first.
+- The AD proxy's `?q=` only prefix-matches one name field, so the first two words are searched
+  separately and the results are kept only if every word is a prefix of the AUID, first
+  name, last name, or a display name word (`directoryUserMatchesAllWords`).
+- AD display names are formatted "Doe, Jane A (JSC-XX000)[COMPANY]". A query with exactly
+  one comma is rewritten as "last, first" with one space after the comma
+  (`toDisplayNameQuery`) and also sent as `?q=`, which prefix-matches the display name. The
+  AD proxy matches `smith, j` but not `smith,j`, hence the rewrite. These matches are listed
+  first, and only this search's `truncated` flag is reported, because single-word searches
+  such as `jane` often hit the 25-result limit.
+- AD proxy 400 (input format rejected) and 404 count as no match. Other failures, a missing
+  `AD_PROXY_URL`/`EMSS_TOKEN`, or `OFFLINE_MODE=true` return 503 and the picker says search
+  is unavailable.
+- The AD proxy returns at most 25 matches; `truncated` is passed through and the picker asks
+  the user to type more.
+
+Display names are looked up on the server, not taken from the browser. When AUIDs are added
+(PATCH members, or POST create/update), `updateDisplayNames` looks up each newly added AUID
+one at a time and stores its name in `auidDisplayNames`; names of removed AUIDs are dropped.
+The AD proxy is rate limited (10 requests/second, burst 20), so if a lookup fails the
+remaining AUIDs are saved without a name. AUIDs added before this column existed have no
+name until they are removed and added again.
+
 ## API (`/api/v1/db/accessGrants`)
 
-| Method | Path                    | Guard                     | Purpose                                         |
-| ------ | ----------------------- | ------------------------- | ----------------------------------------------- |
-| GET    | `/`                     | `requireSuperuser`        | List summaries (`auidCount`, `managerCount`)    |
-| GET    | `/:id`                  | `requireSuperuser`        | Full record                                     |
-| POST   | `/`                     | `requireSuperuser`        | Create or update; `managerAuids` is optional and left unchanged on update when omitted |
-| DELETE | `/:id`                  | `requireSuperuser`        | Delete; refused (409) while overrides reference it |
-| GET    | `/managed`              | authenticated user        | Groups the user manages (`ManagedAccessGrant[]`, no manager list) |
-| PATCH  | `/managed/:id/members`  | `userCanManageGrant`      | Body `{ add?: string[], remove?: string[] }`    |
+| Method | Path                   | Guard                             | Purpose                                                                                |
+| ------ | ---------------------- | --------------------------------- | -------------------------------------------------------------------------------------- |
+| GET    | `/`                    | `requireSuperuser`                | List summaries (`auidCount`, `managerCount`)                                           |
+| GET    | `/:id`                 | `requireSuperuser`                | Full record                                                                            |
+| POST   | `/`                    | `requireSuperuser`                | Create or update; `managerAuids` is optional and left unchanged on update when omitted |
+| DELETE | `/:id`                 | `requireSuperuser`                | Delete; refused (409) while overrides reference it                                     |
+| GET    | `/directorySearch?q=`  | superuser or manager of any group | Directory search (`DirectoryUserSearchResult`)                                         |
+| GET    | `/managed`             | authenticated user                | Groups the user manages (`ManagedAccessGrant[]`, no manager list)                      |
+| PATCH  | `/managed/:id/members` | `userCanManageGrant`              | Body `{ add?: string[], remove?: string[] }`                                           |
 
-`/managed` routes are declared before `/:id` so Express does not treat "managed" as an id.
+`/directorySearch` and `/managed` routes are declared before `/:id` so Express does not treat
+them as an id.
 
 The PATCH endpoint applies add/remove operations to the stored list (`applyMemberChange`)
 instead of replacing the list with one sent by the browser. This keeps two managers
@@ -83,5 +130,8 @@ or changes the date in CODA. No cache needs to be cleared.
 
 ## Tests
 
-- Access grants route spec: `sanitizeAuids`, `userIsInGrant`, `userCanManageGrant`, `applyMemberChange`.
+- Access grants route spec: `sanitizeAuids`, `userIsInGrant`, `userCanManageGrant`, `applyMemberChange`,
+  `toDirectoryUser`, `directoryUserMatchesAllWords`, `toDisplayNameQuery`, and
+  `searchDirectory`/`updateDisplayNames`
+  with the AD proxy request mocked.
 - Access grant upsert page spec: `parseAuidsInput`.

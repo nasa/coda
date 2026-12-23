@@ -94,6 +94,7 @@ REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `
 - **Maestro**: Day/night terminator calculations
 - **Talkybot**: Direct client-to-server real-time communication (browser connects straight to Talkybot's Socket.IO + REST API using the shared `.fit.nasa.gov` auth cookie)
 - **LaunchPad**: NASA OAuth2 user authentication proxy
+- **EMSS AD proxy**: Read-only NASA Active Directory user lookups (`AD_PROXY_URL`, authenticated with `EMSS_TOKEN`), used to search users by name or AUID for access groups
 - **Mapbox/MapLibre**: Map rendering
 
 ### Authentication (shared auth)
@@ -117,4 +118,4 @@ REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `
 
 ## Component Docs Index
 
-- `src/pages/admin/ACCESS_GROUPS.md` — access groups for restricted media: data model (`auids`, `managerAuids`), superuser vs. group manager vs. member permissions, the superuser Access Groups pages, the Restricted Video Access page (`/admin/restrictedVideoAccess`) where group managers add and remove AUIDs, the `/api/v1/db/accessGrants/managed` endpoints (adding an AUID that is already in the group returns 409), and `serverLogger` audit entries.
+- `src/pages/admin/ACCESS_GROUPS.md` — access groups for restricted media: data model (`auids`, `managerAuids`), superuser vs. group manager vs. member permissions, the superuser Access Groups pages, the Restricted Video Access page (`/admin/restrictedVideoAccess`) where group managers add and remove AUIDs, the `/api/v1/db/accessGrants/managed` endpoints (adding an AUID that is already in the group returns 409), the AUID search picker (first name, last name, "last name, first name", or AUID) backed by the EMSS AD proxy (`/api/v1/db/accessGrants/directorySearch`, `AD_PROXY_URL`) with display names stored per AUID, and `serverLogger` audit entries.

@@ -1,10 +1,8 @@
-import { faTrashAlt } from "@fortawesome/free-regular-svg-icons";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { FunctionComponent, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { getCurrentUser } from "packages/getCurrentUser";
 import { isSuperuser } from "utils/user";
-import { parseAuidsInput } from "./accessGrantUpsert";
+import { AuidList, AuidPicker } from "./accessGrantUpsert";
 import adminCommon from "./adminCommon.module.css";
 
 /**
@@ -16,7 +14,6 @@ const RestrictedVideoAccess: FunctionComponent = () => {
   const navigate = useNavigate();
   const [userIsSuperuser, setUserIsSuperuser] = useState<boolean>(false);
   const [managedGrants, setManagedGrants] = useState<ManagedAccessGrant[] | null>(null);
-  const [addInputByGrantId, setAddInputByGrantId] = useState<Record<number, string>>({});
   const [errorByGrantId, setErrorByGrantId] = useState<Record<number, string | null>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -51,7 +48,7 @@ const RestrictedVideoAccess: FunctionComponent = () => {
   const submitMemberChange = async (
     grantId: number,
     change: ManagedAccessGrantMemberChange
-  ): Promise<boolean> => {
+  ): Promise<void> => {
     setGrantError(grantId, null);
     const res = await fetch(`/api/v1/db/accessGrants/managed/${grantId}/members`, {
       method: "PATCH",
@@ -61,29 +58,19 @@ const RestrictedVideoAccess: FunctionComponent = () => {
     const body = await res.json().catch(() => ({ message: res.statusText }));
     if (!res.ok) {
       setGrantError(grantId, body.message ?? res.statusText);
-      return false;
+      return;
     }
     const updatedGrant: ManagedAccessGrant = body.data;
     setManagedGrants((previous) =>
       (previous ?? []).map((grant) => (grant.id === grantId ? updatedGrant : grant))
     );
-    return true;
-  };
-
-  const handleAdd = async (event: React.FormEvent, grantId: number) => {
-    event.preventDefault();
-    const parsed = parseAuidsInput(addInputByGrantId[grantId] ?? "");
-    if (parsed.error) {
-      setGrantError(grantId, parsed.error);
-      return;
-    }
-    if (parsed.auids.length === 0) return;
-    const succeeded = await submitMemberChange(grantId, { add: parsed.auids });
-    if (succeeded) setAddInputByGrantId((previous) => ({ ...previous, [grantId]: "" }));
   };
 
   const handleRemove = async (grant: ManagedAccessGrant, auid: string) => {
-    if (!confirm(`Remove ${auid} from "${grant.name}"? They will lose access to its video.`))
+    const userLabel = grant.auidDisplayNames?.[auid]
+      ? `${grant.auidDisplayNames[auid]} (${auid})`
+      : auid;
+    if (!confirm(`Remove ${userLabel} from "${grant.name}"? They will lose access to its video.`))
       return;
     await submitMemberChange(grant.id, { remove: [auid] });
   };
@@ -112,7 +99,6 @@ const RestrictedVideoAccess: FunctionComponent = () => {
         ) : null}
 
         {(managedGrants ?? []).map((grant) => {
-          const addInput = addInputByGrantId[grant.id] ?? "";
           const grantError = errorByGrantId[grant.id];
           return (
             <section
@@ -126,66 +112,36 @@ const RestrictedVideoAccess: FunctionComponent = () => {
               <div className={adminCommon.details}>
                 {grant.notes ? <p className={adminCommon.descriptionText}>{grant.notes}</p> : null}
 
-                <form onSubmit={(event) => handleAdd(event, grant.id)} className={adminCommon.form}>
-                  <div className={adminCommon.formGroup}>
-                    <label htmlFor={`grant-${grant.id}-add`} className={adminCommon.formLabel}>
-                      Add AUIDs
-                    </label>
-                    <input
-                      id={`grant-${grant.id}-add`}
-                      type="text"
-                      value={addInput}
-                      onChange={(event) =>
-                        setAddInputByGrantId((previous) => ({
-                          ...previous,
-                          [grant.id]: event.target.value,
-                        }))
-                      }
-                      className={adminCommon.formInput}
-                      spellCheck={false}
-                      placeholder="narmstra, ealdrin"
-                      aria-describedby={`grant-${grant.id}-add-hint`}
-                    />
-                    <span id={`grant-${grant.id}-add-hint`} className={adminCommon.formHint}>
-                      Separate multiple AUIDs with commas.
-                    </span>
-                  </div>
+                <div className={adminCommon.formGroup}>
+                  <label htmlFor={`grant-${grant.id}-add`} className={adminCommon.formLabel}>
+                    Add AUIDs
+                  </label>
+                  <AuidPicker
+                    inputId={`grant-${grant.id}-add`}
+                    existingAuids={grant.auids}
+                    onAdd={(addedAuids) => submitMemberChange(grant.id, { add: addedAuids })}
+                    describedBy={`grant-${grant.id}-add-hint`}
+                  />
+                  <span id={`grant-${grant.id}-add-hint`} className={adminCommon.formHint}>
+                    Search by first name, last name, <code>last name, first name</code>, or AUID and
+                    choose a match to give that user access. You can also type AUIDs separated by
+                    commas and press Enter.
+                  </span>
                   {grantError ? (
                     <div className={adminCommon.statusErrorMessage}>{grantError}</div>
                   ) : null}
-                  <div className={adminCommon.formActions}>
-                    <button
-                      type="submit"
-                      className={adminCommon.buttonSubmit}
-                      disabled={addInput.trim().length === 0}
-                    >
-                      Add
-                    </button>
-                  </div>
-                </form>
+                </div>
 
                 <h3 className={adminCommon.formLabel} style={{ marginTop: "16px" }}>
                   {grant.auids.length} AUID{grant.auids.length === 1 ? "" : "s"} with access
                 </h3>
-                {grant.auids.length === 0 ? (
-                  <p className={adminCommon.emptyState}>No AUIDs in this group.</p>
-                ) : (
-                  <ul className={adminCommon.dateGroupRecords}>
-                    {[...grant.auids].sort().map((auid) => (
-                      <li key={auid} className={adminCommon.recordItem}>
-                        <span className={adminCommon.recordLink}>{auid}</span>
-                        <button
-                          type="button"
-                          className={adminCommon.deleteButton}
-                          onClick={() => handleRemove(grant, auid)}
-                          aria-label={`Remove ${auid} from ${grant.name}`}
-                        >
-                          <FontAwesomeIcon icon={faTrashAlt} />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                <AuidList
+                  auids={grant.auids}
+                  displayNames={grant.auidDisplayNames ?? {}}
+                  onRemove={(auid) => handleRemove(grant, auid)}
+                  listName={grant.name}
+                  emptyText="No AUIDs in this group."
+                />
               </div>
             </section>
           );

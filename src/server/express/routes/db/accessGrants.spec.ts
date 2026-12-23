@@ -1,10 +1,42 @@
 import { EmssUser } from "@emss/oauth2-proxy-common";
+import fetchWithTimeout from "utils/fetch-with-timeout";
 import {
   applyMemberChange,
+  directoryUserMatchesAllWords,
   sanitizeAuids,
+  searchDirectory,
+  toDirectoryUser,
+  toDisplayNameQuery,
+  updateDisplayNames,
   userCanManageGrant,
   userIsInGrant,
 } from "./accessGrants";
+
+vi.mock("utils/fetch-with-timeout", () => ({ default: vi.fn() }));
+const mockedFetchWithTimeout = vi.mocked(fetchWithTimeout);
+
+const createAdProxyUser = (auid: string, givenName: string, surname: string) => ({
+  auid,
+  displayName: `${surname}, ${givenName} (JSC-XX000)[EXAMPLE CONTRACTOR, LLC]`,
+  givenName,
+  surname,
+});
+
+const jsonResponse = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+/** Responds to AD proxy requests from a map of AUID to user; name searches return every user */
+const mockAdProxy = (usersByAuid: Record<string, ReturnType<typeof createAdProxyUser>>) => {
+  mockedFetchWithTimeout.mockImplementation(async (url: string) => {
+    const parsedUrl = new URL(url);
+    if (parsedUrl.searchParams.has("q")) {
+      return jsonResponse(200, { users: Object.values(usersByAuid), truncated: false });
+    }
+    const auid = decodeURIComponent(parsedUrl.pathname.split("/").pop() ?? "");
+    const user = usersByAuid[auid];
+    return user ? jsonResponse(200, { user }) : jsonResponse(404, { error: "not found" });
+  });
+};
 
 const createUser = (auid: string, roles: string[] = []): EmssUser => ({
   uupic: "1234",
@@ -178,5 +210,151 @@ describe("applyMemberChange", () => {
     expect(applyMemberChange(["narmstra"], "ealdrin")).toBeNull();
     expect(applyMemberChange(["narmstra"], { add: "ealdrin" })).toBeNull();
     expect(applyMemberChange(["narmstra"], { remove: [42] })).toBeNull();
+  });
+});
+
+describe("toDisplayNameQuery", () => {
+  it("rewrites last name, first name in the directory display name format", () => {
+    expect(toDisplayNameQuery("Doe, Jane")).toBe("Doe, Jane");
+    expect(toDisplayNameQuery("doe,jane")).toBe("doe, jane");
+    expect(toDisplayNameQuery("  Van   Buren ,  Martin ")).toBe("Van Buren, Martin");
+  });
+
+  it("returns null without exactly one comma between two parts", () => {
+    expect(toDisplayNameQuery("Jane Doe")).toBeNull();
+    expect(toDisplayNameQuery("Doe,")).toBeNull();
+    expect(toDisplayNameQuery("narmstra, ealdrin, mcollins")).toBeNull();
+  });
+});
+
+describe("toDirectoryUser", () => {
+  it("lowercases the AUID and uses the directory display name", () => {
+    expect(toDirectoryUser(createAdProxyUser("JDoe", "Jane", "Doe"))).toEqual({
+      auid: "jdoe",
+      displayName: "Doe, Jane (JSC-XX000)[EXAMPLE CONTRACTOR, LLC]",
+    });
+  });
+
+  it("falls back to first and last name, then the AUID, when the display name is missing", () => {
+    expect(
+      toDirectoryUser({ auid: "jdoe", displayName: null, givenName: "Jane", surname: "Doe" })
+        .displayName
+    ).toBe("Jane Doe");
+    expect(
+      toDirectoryUser({ auid: "jdoe", displayName: null, givenName: null, surname: null })
+        .displayName
+    ).toBe("jdoe");
+  });
+});
+
+describe("directoryUserMatchesAllWords", () => {
+  const jane = createAdProxyUser("jdoe", "Jane", "Doe");
+
+  it("matches when every word is a prefix of the AUID, a name, or a display name word", () => {
+    expect(directoryUserMatchesAllWords(jane, ["jan", "do"])).toBe(true);
+    expect(directoryUserMatchesAllWords(jane, ["jdo"])).toBe(true);
+    expect(directoryUserMatchesAllWords(jane, ["jsc-xx000"])).toBe(true);
+  });
+
+  it("does not match when any word is not a prefix of a field", () => {
+    expect(directoryUserMatchesAllWords(jane, ["jane", "smith"])).toBe(false);
+    expect(directoryUserMatchesAllWords(jane, ["oe"])).toBe(false);
+  });
+});
+
+describe("directory lookups through the AD proxy", () => {
+  const originalEnvironment = { ...process.env };
+
+  beforeEach(() => {
+    process.env.AD_PROXY_URL = "https://ad-proxy.example.com/ad-proxy";
+    process.env.EMSS_TOKEN = "test-emss-token";
+    delete process.env.OFFLINE_MODE;
+    mockedFetchWithTimeout.mockReset();
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnvironment };
+  });
+
+  it("sends the EMSS token and lists an exact AUID match before name matches", async () => {
+    // The name search returns "jdoering" first; the exact AUID match should still lead
+    mockAdProxy({
+      jdoering: createAdProxyUser("jdoering", "John", "Doering"),
+      jdoe: createAdProxyUser("jdoe", "Jane", "Doe"),
+    });
+    const result = await searchDirectory("jdoe");
+    expect(result.users.map((user) => user.auid)).toEqual(["jdoe", "jdoering"]);
+    const [, requestInit] = mockedFetchWithTimeout.mock.calls[0];
+    expect(requestInit?.headers).toMatchObject({ "x-api-key": "test-emss-token" });
+  });
+
+  it("filters name matches to users matching every word of the query", async () => {
+    mockAdProxy({
+      jdoe: createAdProxyUser("jdoe", "Jane", "Doe"),
+      jsmith: createAdProxyUser("jsmith", "Jane", "Smith"),
+    });
+    const result = await searchDirectory("Jane Doe");
+    expect(result.users).toEqual([
+      { auid: "jdoe", displayName: "Doe, Jane (JSC-XX000)[EXAMPLE CONTRACTOR, LLC]" },
+    ]);
+  });
+
+  it("finds a user by last name, first name when single-word searches hit the result limit", async () => {
+    const jane = createAdProxyUser("jdoe", "Jane", "Doe");
+    const others = Array.from({ length: 25 }, (_, index) =>
+      createAdProxyUser(`other${index}`, "Jane", `Other${index}`)
+    );
+    const requestedQueries: string[] = [];
+    mockedFetchWithTimeout.mockImplementation(async (url: string) => {
+      const parsedUrl = new URL(url);
+      const nameQuery = parsedUrl.searchParams.get("q");
+      if (nameQuery === null) return jsonResponse(404, { error: "not found" });
+      requestedQueries.push(nameQuery);
+      // Only the display name search returns Jane Doe; the word searches are truncated without her
+      if (nameQuery === "Doe, Jane") return jsonResponse(200, { users: [jane], truncated: false });
+      return jsonResponse(200, { users: others, truncated: true });
+    });
+
+    const result = await searchDirectory("Doe, Jane");
+    expect(requestedQueries).toContain("Doe, Jane");
+    expect(result).toEqual({
+      users: [{ auid: "jdoe", displayName: "Doe, Jane (JSC-XX000)[EXAMPLE CONTRACTOR, LLC]" }],
+      truncated: false,
+    });
+  });
+
+  it("finds no users for a comma-separated list of AUIDs", async () => {
+    mockAdProxy({
+      narmstra: createAdProxyUser("narmstra", "Neil", "Armstrong"),
+      ealdrin: createAdProxyUser("ealdrin", "Edwin", "Aldrin"),
+    });
+    expect((await searchDirectory("narmstra, ealdrin")).users).toEqual([]);
+  });
+
+  it("refuses to search when the AD proxy is not configured", async () => {
+    delete process.env.AD_PROXY_URL;
+    await expect(searchDirectory("jane")).rejects.toThrow("not configured");
+    expect(mockedFetchWithTimeout).not.toHaveBeenCalled();
+  });
+
+  it("keeps names for remaining AUIDs, drops removed ones, and looks up only added AUIDs", async () => {
+    mockAdProxy({ ealdrin: createAdProxyUser("ealdrin", "Edwin", "Aldrin") });
+    const displayNames = await updateDisplayNames(
+      { narmstra: "Armstrong, Neil", mcollins: "Collins, Michael" },
+      ["narmstra", "mcollins", "unnamed"],
+      ["narmstra", "unnamed", "ealdrin", "notindirectory"]
+    );
+    expect(displayNames).toEqual({
+      narmstra: "Armstrong, Neil",
+      ealdrin: "Aldrin, Edwin (JSC-XX000)[EXAMPLE CONTRACTOR, LLC]",
+    });
+    expect(mockedFetchWithTimeout).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops looking up names when the AD proxy is unavailable", async () => {
+    mockedFetchWithTimeout.mockResolvedValue(jsonResponse(429, { error: "rate limited" }));
+    const displayNames = await updateDisplayNames({}, [], ["ealdrin", "mcollins", "narmstra"]);
+    expect(displayNames).toEqual({});
+    expect(mockedFetchWithTimeout).toHaveBeenCalledTimes(1);
   });
 });

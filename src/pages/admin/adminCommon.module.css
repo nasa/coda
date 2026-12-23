@@ -542,6 +542,64 @@
   color: #f87171;
 }
 
+/* AUID Picker: directory search box with a results dropdown */
+.auidPicker {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.auidPickerDropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 10;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--lighter-grey);
+  border-radius: var(--panelRadius);
+  background: var(--nearly-black);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+}
+
+.auidPickerStatus {
+  padding: 8px 12px;
+  color: #94a3b8;
+  font-size: 0.85rem;
+}
+
+.auidPickerResults {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.auidPickerOption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.auidPickerOptionHighlighted {
+  background: var(--dark-grey);
+}
+
+.auidPickerOptionDisabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.auidName {
+  flex: 1;
+  color: #e2e8f0;
+  font-size: 0.9rem;
+}
+
 /* Grouped Records by Date */
 .dateGroup {
   margin-bottom: 12px;

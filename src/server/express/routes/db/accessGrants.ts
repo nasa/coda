@@ -7,6 +7,7 @@ import { getUser } from "packages/getUser";
 import { getApplicableMediaOverrides } from "server/processing/mediaOverrideResolver";
 import { MEDIA_TYPES } from "utils/consts";
 import { isSuperuser } from "utils/user";
+import fetchWithTimeout from "utils/fetch-with-timeout";
 import ConsoleLogger from "utils/logging/consoleLogger";
 import serverLogger from "utils/logging/serverLogger";
 
@@ -91,6 +92,202 @@ export const applyMemberChange = (
   };
 };
 
+/** User object returned by the EMSS AD proxy (only the fields CODA reads) */
+type AdProxyUser = {
+  auid: string;
+  displayName: string | null;
+  givenName: string | null;
+  surname: string | null;
+};
+
+/** Thrown when the AD proxy is not configured, unreachable, or returns an unexpected status */
+class DirectoryUnavailableError extends Error {}
+
+export const toDirectoryUser = (adProxyUser: AdProxyUser): DirectoryUser => ({
+  auid: adProxyUser.auid.toLowerCase(),
+  displayName:
+    adProxyUser.displayName ||
+    [adProxyUser.givenName, adProxyUser.surname].filter(Boolean).join(" ") ||
+    adProxyUser.auid,
+});
+
+const fetchFromAdProxy = async (path: string): Promise<globalThis.Response> => {
+  const baseUrl = process.env.AD_PROXY_URL;
+  const token = process.env.EMSS_TOKEN;
+  if (process.env.OFFLINE_MODE === "true" || !baseUrl || !token) {
+    throw new DirectoryUnavailableError("Directory search is not configured on this server");
+  }
+  const response = await fetchWithTimeout(`${baseUrl.replace(/\/$/, "")}/api/v1${path}`, {
+    headers: { "x-api-key": token, "x-emss-app": "coda" },
+  });
+  // 400 means the AD proxy rejected the input format, which is treated as no match
+  if (!response.ok && response.status !== 400 && response.status !== 404) {
+    throw new DirectoryUnavailableError(`AD proxy returned HTTP ${response.status}`);
+  }
+  return response;
+};
+
+/** Looks up one user by exact AUID. Returns null if the directory has no such AUID. */
+const lookUpDirectoryUser = async (auid: string): Promise<DirectoryUser | null> => {
+  const response = await fetchFromAdProxy(`/users/${encodeURIComponent(auid)}`);
+  if (!response.ok) return null;
+  const body = (await response.json()) as { user: AdProxyUser };
+  return toDirectoryUser(body.user);
+};
+
+const searchDirectoryByName = async (
+  namePrefix: string
+): Promise<{ users: AdProxyUser[]; truncated: boolean }> => {
+  const response = await fetchFromAdProxy(`/users?q=${encodeURIComponent(namePrefix)}`);
+  if (!response.ok) return { users: [], truncated: false };
+  return (await response.json()) as { users: AdProxyUser[]; truncated: boolean };
+};
+
+/**
+ * True if every word in the query is a prefix of the user's AUID, first name, last name,
+ * or display name. The AD proxy only prefix-matches one name field at a time, so a query
+ * like "jane doe" is searched one word at a time and the results are filtered with this.
+ */
+export const directoryUserMatchesAllWords = (
+  adProxyUser: AdProxyUser,
+  queryWords: string[]
+): boolean => {
+  const fields = [
+    adProxyUser.auid,
+    adProxyUser.givenName,
+    adProxyUser.surname,
+    ...(adProxyUser.displayName ?? "").split(/[\s,()[\]]+/),
+  ]
+    .filter((field): field is string => Boolean(field))
+    .map((field) => field.toLowerCase());
+  return queryWords.every((word) => fields.some((field) => field.startsWith(word)));
+};
+
+/**
+ * Rewrites a "last name, first name" query in the directory's display name format
+ * ("Doe, Jane"), which the AD proxy prefix-matches against display names. Returns null
+ * unless the query has exactly one comma with text on both sides.
+ */
+export const toDisplayNameQuery = (query: string): string | null => {
+  const parts = query.split(",").map((part) => part.trim().replace(/\s+/g, " "));
+  if (parts.length !== 2 || parts.some((part) => part.length === 0)) return null;
+  return `${parts[0]}, ${parts[1]}`;
+};
+
+/**
+ * Searches the directory by first name, last name, display name ("last name, first name"),
+ * or exact AUID. An exact AUID match is listed first, then display name matches.
+ */
+export const searchDirectory = async (query: string): Promise<DirectoryUserSearchResult> => {
+  const queryWords = query
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter((word) => word.length > 0);
+  if (queryWords.length === 0) return { users: [], truncated: false };
+
+  const looksLikeAuid = queryWords.length === 1 && /^[a-z0-9._-]+$/.test(queryWords[0]);
+  const displayNameQuery = toDisplayNameQuery(query);
+  // Two words are enough to narrow the results; searching more would only add requests
+  const [exactAuidUser, displayNameResult, ...wordResults] = await Promise.all([
+    looksLikeAuid ? lookUpDirectoryUser(queryWords[0]) : Promise.resolve(null),
+    displayNameQuery ? searchDirectoryByName(displayNameQuery) : Promise.resolve(null),
+    ...queryWords.slice(0, 2).map(searchDirectoryByName),
+  ]);
+
+  const usersByAuid = new Map<string, DirectoryUser>();
+  if (exactAuidUser) usersByAuid.set(exactAuidUser.auid, exactAuidUser);
+  const nameResults = displayNameResult ? [displayNameResult, ...wordResults] : wordResults;
+  for (const result of nameResults) {
+    for (const adProxyUser of result.users) {
+      if (!directoryUserMatchesAllWords(adProxyUser, queryWords)) continue;
+      const directoryUser = toDirectoryUser(adProxyUser);
+      if (!usersByAuid.has(directoryUser.auid)) usersByAuid.set(directoryUser.auid, directoryUser);
+    }
+  }
+  return {
+    users: [...usersByAuid.values()],
+    // A display name search is the most specific, so only its limit means matches may be missing
+    truncated: displayNameResult
+      ? displayNameResult.truncated
+      : wordResults.some((result) => result.truncated),
+  };
+};
+
+/**
+ * Returns the stored display names for the AUIDs still in the group, plus directory
+ * names for AUIDs that were just added. Lookups run one at a time because the AD proxy
+ * is rate limited; if the directory becomes unavailable, the remaining AUIDs are saved
+ * without a name.
+ */
+export const updateDisplayNames = async (
+  previousDisplayNames: Record<string, string>,
+  previousAuids: string[],
+  currentAuids: string[]
+): Promise<Record<string, string>> => {
+  const previousAuidSet = new Set(previousAuids);
+  const displayNames: Record<string, string> = {};
+  for (const auid of currentAuids) {
+    if (previousDisplayNames[auid]) displayNames[auid] = previousDisplayNames[auid];
+  }
+  const addedAuids = [...new Set(currentAuids)].filter((auid) => !previousAuidSet.has(auid));
+  for (const auid of addedAuids) {
+    try {
+      const directoryUser = await lookUpDirectoryUser(auid);
+      if (directoryUser) displayNames[auid] = directoryUser.displayName;
+    } catch (e) {
+      ConsoleLogger.warn(`Access group display names: directory lookup stopped at ${auid}: ${e}`);
+      break;
+    }
+  }
+  return displayNames;
+};
+
+const toManagedAccessGrant = (record: AccessGrant_db): ManagedAccessGrant => ({
+  id: record.id,
+  name: record.name,
+  auids: record.auids,
+  auidDisplayNames: record.auidDisplayNames ?? {},
+  notes: record.notes,
+});
+
+// search the NASA directory by name or AUID, for superusers and group managers
+router.get("/directorySearch", async (req: Request, res: Response): Promise<void> => {
+  const user = getUser(req);
+  if (user instanceof Error) {
+    res.status(401).json({ status: "error", message: "Unauthorized: Authentication required" });
+    return;
+  }
+
+  const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
+  if (query.length < 2) {
+    res.status(400).json({ status: "error", message: "q must be at least 2 characters" });
+    return;
+  }
+
+  try {
+    if (!isSuperuser(user)) {
+      const em = getORM().em;
+      const records = await em.find(AccessGrant_db, {});
+      if (!records.some((record) => userCanManageGrant(user, record))) {
+        res
+          .status(403)
+          .json({ status: "error", message: "Forbidden: You do not manage any access groups" });
+        return;
+      }
+    }
+    const result = await searchDirectory(query);
+    res.status(200).json(result);
+  } catch (e) {
+    if (e instanceof DirectoryUnavailableError) {
+      ConsoleLogger.warn(`Directory search unavailable: ${e.message}`);
+      res.status(503).json({ status: "error", message: "Directory search is unavailable" });
+      return;
+    }
+    ConsoleLogger.error(e);
+    res.status(500).json({ status: "error", message: `Error processing the GET request ${e}` });
+  }
+});
+
 // list the groups whose members the current user may edit (all groups for a superuser)
 router.get("/managed", async (req: Request, res: Response): Promise<void> => {
   const user = getUser(req);
@@ -104,12 +301,7 @@ router.get("/managed", async (req: Request, res: Response): Promise<void> => {
     const records = await em.find(AccessGrant_db, {}, { orderBy: { name: "ASC" } });
     const managed: ManagedAccessGrant[] = records
       .filter((record) => userCanManageGrant(user, record))
-      .map((record) => ({
-        id: record.id,
-        name: record.name,
-        auids: record.auids,
-        notes: record.notes,
-      }));
+      .map(toManagedAccessGrant);
     res.status(200).json(managed);
   } catch (e) {
     ConsoleLogger.error(e);
@@ -160,6 +352,11 @@ router.patch("/managed/:id/members", async (req: Request, res: Response): Promis
     }
 
     if (result.added.length > 0 || result.removed.length > 0) {
+      record.auidDisplayNames = await updateDisplayNames(
+        record.auidDisplayNames ?? {},
+        [...(record.auids ?? []), ...(record.managerAuids ?? [])],
+        [...result.auids, ...(record.managerAuids ?? [])]
+      );
       record.auids = result.auids;
       await em.persist(record).flush();
       serverLogger.info(
@@ -174,15 +371,11 @@ router.patch("/managed/:id/members", async (req: Request, res: Response): Promis
       );
     }
 
-    const managed: ManagedAccessGrant = {
-      id: record.id,
-      name: record.name,
-      auids: record.auids,
-      notes: record.notes,
-    };
-    res
-      .status(200)
-      .json({ status: "success", message: "Access group members updated", data: managed });
+    res.status(200).json({
+      status: "success",
+      message: "Access group members updated",
+      data: toManagedAccessGrant(record),
+    });
   } catch (e) {
     ConsoleLogger.error(e);
     res.status(500).json({ status: "error", message: `Error processing the PATCH request ${e}` });
@@ -245,6 +438,11 @@ router.post("/", requireSuperuser, async (req: Request, res: Response): Promise<
     if (id) {
       const record = await em.findOne(AccessGrant_db, { id: Number(id) });
       if (record) {
+        record.auidDisplayNames = await updateDisplayNames(
+          record.auidDisplayNames ?? {},
+          [...(record.auids ?? []), ...(record.managerAuids ?? [])],
+          [...cleanedAuids, ...(cleanedManagerAuids ?? record.managerAuids ?? [])]
+        );
         record.name = name.trim();
         record.auids = cleanedAuids;
         if (
@@ -275,6 +473,11 @@ router.post("/", requireSuperuser, async (req: Request, res: Response): Promise<
         name: name.trim(),
         auids: cleanedAuids,
         managerAuids: cleanedManagerAuids ?? [],
+        auidDisplayNames: await updateDisplayNames(
+          {},
+          [],
+          [...cleanedAuids, ...(cleanedManagerAuids ?? [])]
+        ),
         notes: cleanedNotes,
       });
       await em.persist(record).flush();

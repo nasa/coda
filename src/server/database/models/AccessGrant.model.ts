@@ -5,6 +5,7 @@ export class AccessGrant_db implements AccessGrant {
   name!: string;
   auids!: string[];
   managerAuids!: string[];
+  auidDisplayNames!: Record<string, string>;
   notes?: string;
 }
 
@@ -16,6 +17,7 @@ export const AccessGrant_dbSchema = new EntitySchema<AccessGrant_db>({
     name: { type: MikroTypes.text },
     auids: { type: MikroTypes.json },
     managerAuids: { type: MikroTypes.json },
+    auidDisplayNames: { type: MikroTypes.json },
     notes: { type: MikroTypes.text, nullable: true },
   },
 });
