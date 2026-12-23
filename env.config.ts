@@ -286,6 +286,14 @@ export const config: DotenvConfig<typeof environments> = {
   },
 
   /**
+   * EMSS AD proxy: read-only NASA Active Directory lookups, authenticated with EMSS_TOKEN.
+   * Used to search users by name or AUID when adding AUIDs to access groups.
+   */
+  AD_PROXY_URL: {
+    default: "https://emss-labs.fit.nasa.gov/ad-proxy",
+  },
+
+  /**
    * EMSS Token for inter-service communication
    */
   EMSS_TOKEN: {
