@@ -1,4 +1,4 @@
-import { parseAuidsInput } from "./accessGrantUpsert";
+import { appendAuidsToText, parseAuidsInput, toUniqueLowercaseAuids } from "./accessGrantUpsert";
 
 describe("parseAuidsInput", () => {
   it("returns an empty result for an empty string", () => {
@@ -33,5 +33,32 @@ describe("parseAuidsInput", () => {
     const { auids, error } = parseAuidsInput(input);
     expect(auids).toEqual([]);
     expect(error).toBe("Enter one unquoted AUID per comma-separated entry.");
+  });
+});
+
+describe("toUniqueLowercaseAuids", () => {
+  it("lowercases AUIDs and keeps the first of any repeats", () => {
+    expect(toUniqueLowercaseAuids(["NArmstra", "ealdrin", "narmstra"])).toEqual([
+      "narmstra",
+      "ealdrin",
+    ]);
+  });
+});
+
+describe("appendAuidsToText", () => {
+  it("returns only the appended AUIDs when the list is empty", () => {
+    expect(appendAuidsToText("  ", ["narmstra"])).toBe("narmstra");
+  });
+
+  it("appends after the existing list with a comma", () => {
+    expect(appendAuidsToText("narmstra, ealdrin", ["mcollins"])).toBe(
+      "narmstra, ealdrin, mcollins"
+    );
+  });
+
+  it("drops a trailing comma so the result still parses", () => {
+    const appended = appendAuidsToText("narmstra, ", ["ealdrin"]);
+    expect(appended).toBe("narmstra, ealdrin");
+    expect(parseAuidsInput(appended).error).toBeNull();
   });
 });

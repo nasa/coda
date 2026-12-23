@@ -88,11 +88,6 @@ const AdminIndex: FunctionComponent = () => {
                 description="Per-NASA-ID photo time and video channel overrides scoped by source and date range."
               />
               <NavCard
-                to="/admin/accessGrants"
-                title="Access Groups"
-                description="Reusable AUID lists used to restrict delivery of media overrides to authorized users."
-              />
-              <NavCard
                 to="/admin/pcdAudio"
                 title="PCD Audio"
                 description="Crew PCD audio recording metadata fetched from Imagery Online, stored by mission source."
@@ -101,6 +96,27 @@ const AdminIndex: FunctionComponent = () => {
                 to="/admin/ephemeris"
                 title="Ephemeris Data"
                 description="View and manage ISS TLE data for orbit calculations and position tracking."
+              />
+            </nav>
+          </div>
+        </section>
+
+        {/* Permission Management Section */}
+        <section className={adminCommon.section} aria-labelledby="permission-management-heading">
+          <h2 id="permission-management-heading" className={adminCommon.sectionHeading}>
+            Permission Management
+          </h2>
+          <div className={adminCommon.details}>
+            <nav className={styles.navGrid} aria-label="Permission management navigation">
+              <NavCard
+                to="/admin/accessGrants"
+                title="Access Groups"
+                description="Reusable AUID lists used to restrict delivery of media overrides to authorized users."
+              />
+              <NavCard
+                to="/admin/restrictedVideoAccess"
+                title="Restricted Video Access"
+                description="Add or remove AUIDs in access groups. Group managers assigned on Access Groups can also use this page."
               />
             </nav>
           </div>
