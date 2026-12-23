@@ -119,14 +119,30 @@ describe("GET /api/v1/restricted/videoSnapshotSource", () => {
     expect(upstreamRequests[0].url).toBe(IO_VIDEO_URL);
     expect((upstreamRequests[0].init?.headers as Record<string, string>).Range).toBe("bytes=0-9");
     expect(upstreamRequests[0].init?.redirect).toBe("manual");
+    expect((upstreamRequests[0].init?.headers as Record<string, string>)["Accept-Encoding"]).toBe(
+      "identity"
+    );
 
     expect(response.status).toBe(206);
     expect(response.headers.get("content-type")).toBe("video/mp4");
+    expect(response.headers.get("content-length")).toBe("10");
     expect(response.headers.get("content-range")).toBe("bytes 0-9/2166661920");
     expect(response.headers.get("accept-ranges")).toBe("bytes");
     expect(response.headers.get("set-cookie")).toBeNull();
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(body.equals(videoBytes)).toBe(true);
+  });
+
+  test("does not forward Content-Length when upstream compressed the response", async () => {
+    upstreamResponseFactory = () =>
+      new Response("0123456789", {
+        status: 200,
+        headers: { "Content-Type": "video/mp4", "Content-Length": "4", "Content-Encoding": "gzip" },
+      });
+    const { response, body } = await requestSnapshotSource(IO_VIDEO_URL);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-length")).toBeNull();
+    expect(body.toString()).toBe("0123456789");
   });
 
   test("returns 502 when the upstream response is not a video", async () => {

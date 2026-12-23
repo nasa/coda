@@ -1,7 +1,7 @@
 import { selectPlaybackVideos } from "store/videos";
 import isNil from "lodash/isNil";
 import { FunctionComponent, useCallback, useEffect, useRef, useState } from "react";
-import { captureVideoSnapshot, isAutoplayError } from "utils/video";
+import { isAutoplayError } from "utils/video";
 import { deepEqual, refEqual, useAppSelector } from "utils/useAppSelector";
 import { useAppDispatch } from "utils/useAppDispatch";
 import { visibleVideosBySecond } from "utils/video";
@@ -15,7 +15,8 @@ import { VideoIOHelpContent } from "./video-help";
 import ClockInterval from "components/framework/ClockInterval";
 import { usePlayheadDate } from "store/hooks";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCameraRetro, faExpand } from "@fortawesome/free-solid-svg-icons";
+import { faExpand } from "@fortawesome/free-solid-svg-icons";
+import { VideoSnapshotButton } from "./video-snapshot-button";
 
 // ============================================================================
 // IO Video Player Component
@@ -50,7 +51,6 @@ export const VideoIOPane: FunctionComponent<{ paneInstanceId: number }> = ({ pan
   const videos = useAppSelector(selectPlaybackVideos, deepEqual);
   const playheadDate = usePlayheadDate();
   const isRunning = useAppSelector((state) => state.clock.isRunning, refEqual);
-  const source = useAppSelector((state) => state.framework.source, refEqual);
   const paneStateData = useAppSelector(
     (state) => state.framework.paneInstances[paneInstanceId].paneStateData as VideoPaneStateData,
     deepEqual
@@ -467,22 +467,12 @@ export const VideoIOPane: FunctionComponent<{ paneInstanceId: number }> = ({ pan
                 >
                   <FontAwesomeIcon icon={faExpand} />
                 </button>
-                <button
-                  className={`${styles.expandBtn} ${styles.snapshotBtn}${expandVisible ? ` ${styles.expandBtnVisible}` : ""}`}
-                  onClick={() =>
-                    captureVideoSnapshot({
-                      videoElement: videoElement.current,
-                      source,
-                      channel: paneStateData.channel,
-                      activeVideoFileID: paneStateData.activeVideoFileID,
-                      appSeconds,
-                      playheadDate,
-                    })
-                  }
-                  title="Save a full resolution snapshot of the current frame"
-                >
-                  <FontAwesomeIcon icon={faCameraRetro} />
-                </button>
+                <VideoSnapshotButton
+                  className={`${styles.expandBtn}${expandVisible ? ` ${styles.expandBtnVisible}` : ""}`}
+                  videoElementRef={videoElement}
+                  paneStateData={paneStateData}
+                  appSeconds={appSeconds}
+                />
               </div>
             </div>
           )}

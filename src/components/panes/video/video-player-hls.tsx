@@ -7,11 +7,12 @@ import HelpOverlay from "components/interface/pane-help-overlay";
 import { VideoHLSHelpContent } from "./video-help";
 import Hls from "hls.js";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCameraRetro, faExpand } from "@fortawesome/free-solid-svg-icons";
+import { faExpand } from "@fortawesome/free-solid-svg-icons";
+import { VideoSnapshotButton } from "./video-snapshot-button";
 import { appSecondsFromDateString, dateFromAppSeconds } from "utils/formatting";
 import ConsoleLogger from "utils/logging/consoleLogger";
 import ClockInterval from "components/framework/ClockInterval";
-import { captureVideoSnapshot, getSourceSuffix } from "utils/video";
+import { getSourceSuffix } from "utils/video";
 import { usePlayheadDate } from "store/hooks";
 import { VideoPlayerDisabledOverlay } from "./video-player-disabled-overlay";
 
@@ -295,22 +296,12 @@ const VideoHlsPane: FunctionComponent<{ paneInstanceId: number }> = ({ paneInsta
                   >
                     <FontAwesomeIcon icon={faExpand} />
                   </button>
-                  <button
-                    className={`${styles.expandBtn} ${styles.snapshotBtn}${expandVisible ? ` ${styles.expandBtnVisible}` : ""}`}
-                    onClick={() =>
-                      captureVideoSnapshot({
-                        videoElement: videoRef.current,
-                        source,
-                        channel: paneStateData.channel,
-                        activeVideoFileID: paneStateData.activeVideoFileID,
-                        appSeconds,
-                        playheadDate,
-                      })
-                    }
-                    title="Save a full resolution snapshot of the current frame"
-                  >
-                    <FontAwesomeIcon icon={faCameraRetro} />
-                  </button>
+                  <VideoSnapshotButton
+                    className={`${styles.expandBtn}${expandVisible ? ` ${styles.expandBtnVisible}` : ""}`}
+                    videoElementRef={videoRef}
+                    paneStateData={paneStateData}
+                    appSeconds={appSeconds}
+                  />
                 </>
               )}
             </div>

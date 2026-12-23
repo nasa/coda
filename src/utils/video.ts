@@ -51,6 +51,30 @@ export function buildSnapshotFileName({
 }
 
 /**
+ * Returns the UTC time of the frame currently shown in the video.
+ * When the UTC time of the video's first frame is known (MTX recordings are requested with an
+ * exact start time), the frame time is that start time plus the video's playback position.
+ * That is exact even when the video has drifted from the playhead. Otherwise the playhead time
+ * is used, since the other players stay synced to the playhead.
+ */
+export function getSnapshotFrameDate({
+  videoStartUtc,
+  videoCurrentTimeSeconds,
+  appSeconds,
+  playheadDate,
+}: {
+  videoStartUtc?: string | null;
+  videoCurrentTimeSeconds: number;
+  appSeconds: number;
+  playheadDate: string;
+}): Date {
+  if (videoStartUtc) {
+    return new Date(new Date(videoStartUtc).getTime() + videoCurrentTimeSeconds * 1000);
+  }
+  return dateFromAppSeconds(appSeconds, playheadDate);
+}
+
+/**
  * Minimal typing for the File System Access API save dialog. It is only available in
  * Chromium-based browsers and is not part of TypeScript's DOM library.
  */
@@ -197,10 +221,28 @@ const drawVideoFrameThroughProxy = (
   });
 
 /**
+ * Time to keep a download's object URL alive. Revoking it right after the click can cancel the
+ * download in some browsers (e.g. Firefox) because the browser reads the blob asynchronously.
+ * FileSaver.js uses the same 40 second delay.
+ */
+const DOWNLOAD_OBJECT_URL_LIFETIME_MILLISECONDS = 40000;
+
+/** Saves a blob through a regular browser download. */
+const downloadBlob = (blob: Blob, fileName: string): void => {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_OBJECT_URL_LIFETIME_MILLISECONDS);
+};
+
+/**
  * Browser only. Captures the current frame of a video pane's video, overlays the UTC time,
  * and asks the user where to save it. Browsers without a save dialog API fall back to a
- * regular download. The video players stay synced to the playhead, so the playhead time
- * is used as the frame's UTC.
+ * regular download. Nothing is saved unless the frame was captured successfully.
  *
  * Videos the browser will not let JavaScript read (e.g. Imagery Online, which sends no CORS
  * headers) are re-loaded through the CODA server at the same playback position.
@@ -212,6 +254,7 @@ export const captureVideoSnapshot = async ({
   activeVideoFileID,
   appSeconds,
   playheadDate,
+  videoStartUtc,
 }: {
   videoElement: HTMLVideoElement | null;
   source: Source;
@@ -219,13 +262,20 @@ export const captureVideoSnapshot = async ({
   activeVideoFileID: string;
   appSeconds: number;
   playheadDate: string;
+  /** UTC time of the video's first frame, when the player knows it exactly (MTX recordings) */
+  videoStartUtc?: string | null;
 }): Promise<void> => {
   if (!videoElement || videoElement.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
     alert("There is no video frame to capture.");
     return;
   }
 
-  const frameDate = dateFromAppSeconds(appSeconds, playheadDate);
+  const frameDate = getSnapshotFrameDate({
+    videoStartUtc,
+    videoCurrentTimeSeconds: videoElement.currentTime,
+    appSeconds,
+    playheadDate,
+  });
   const fileName = buildSnapshotFileName({ source, channel, activeVideoFileID, date: frameDate });
   const utcText = formatSnapshotUtcText(frameDate);
 
@@ -237,15 +287,12 @@ export const captureVideoSnapshot = async ({
       pageOrigin: window.location.origin,
     })
   ) {
-    // Record the playback position on click so the saved image is the frame the user saw,
-    // and start loading it while the save dialog is open.
+    // Record the playback position on click so the saved image is the frame the user saw
     canvasPromise = drawVideoFrameThroughProxy(
       videoElement.currentSrc,
       videoElement.currentTime,
       utcText
     );
-    // Avoid an unhandled rejection if the user cancels the dialog before loading finishes
-    canvasPromise.catch(() => undefined);
   } else {
     // Draw the frame synchronously on click so the saved image is the frame the user saw,
     // even if the video keeps playing while the save dialog is open.
@@ -266,36 +313,45 @@ export const captureVideoSnapshot = async ({
     }
   }
 
+  // Finish capturing and encoding the frame before asking where to save it, so a failed
+  // capture never leaves an empty file behind
+  let blob: Blob;
+  try {
+    blob = await canvasToPngBlob(await canvasPromise);
+  } catch (error) {
+    alert(`Snapshot failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+    return;
+  }
+
   const showSaveFilePicker = (window as Window & { showSaveFilePicker?: ShowSaveFilePicker })
     .showSaveFilePicker;
 
-  try {
-    if (showSaveFilePicker) {
-      // Open the dialog before any other await so the click still counts as user activation
+  if (showSaveFilePicker) {
+    try {
       const fileHandle = await showSaveFilePicker({
         suggestedName: fileName,
         types: [{ description: "PNG image", accept: { "image/png": [".png"] } }],
       });
-      const blob = await canvasToPngBlob(await canvasPromise);
       const writable = await fileHandle.createWritable();
       await writable.write(blob);
       await writable.close();
-    } else {
-      const blob = await canvasToPngBlob(await canvasPromise);
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = fileName;
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-      URL.revokeObjectURL(url);
+      return;
+    } catch (error) {
+      // The user closed the save dialog without choosing a location
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      // The save dialog needs a recent click. A slow capture (loading the frame through the
+      // CODA server) can outlast it, so fall back to a regular download.
+      const isUserActivationExpired =
+        error instanceof DOMException &&
+        (error.name === "SecurityError" || error.name === "NotAllowedError");
+      if (!isUserActivationExpired) {
+        alert(`Snapshot failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+        return;
+      }
     }
-  } catch (error) {
-    // The user closed the save dialog without choosing a location
-    if (error instanceof DOMException && error.name === "AbortError") return;
-    alert(`Snapshot failed: ${error instanceof Error ? error.message : "Unknown error"}`);
   }
+
+  downloadBlob(blob, fileName);
 };
 
 /**

@@ -26,25 +26,37 @@ Notes for working on the video pane components.
 ## Snapshot button (camera icon)
 
 The camera button sits on the video, directly below the fullscreen (expand) button, in each
-player (IO, HLS, MTX). It reuses the fullscreen button's `.expandBtn` class, so it only appears on
-hover (or for 3 seconds after a touch, via `.expandBtnVisible`) and only while the fullscreen button
-is shown; `.snapshotBtn` moves it down to `top: 40px`. It saves the current frame as a PNG.
+player (IO, HLS, MTX). It is one shared component, `VideoSnapshotButton` (`video-snapshot-button.tsx`).
+Each player passes it the same class string as its fullscreen button (`.expandBtn` plus
+`.expandBtnVisible`), so it only appears on hover (or for 3 seconds after a touch) and only while
+the fullscreen button is shown; the component's own `.snapshotBtn` moves it down to `top: 40px`.
+It saves the current frame as a PNG.
 
-- **Capture function:** `captureVideoSnapshot` in the video utilities. Each player passes its own
-  `<video>` ref plus `source`, `channel`, `activeVideoFileID`, `appSeconds`, and `playheadDate`.
-  Any new player needs the same button.
+- **Capture function:** `captureVideoSnapshot` in the video utilities. Each player renders
+  `VideoSnapshotButton` with its `<video>` ref, `paneStateData`, and `appSeconds` (MTX also passes
+  `videoStartUtc`); the button reads `source` and `playheadDate` from the store. Any new player
+  needs the same button.
 - **Resolution:** the canvas uses `videoWidth` × `videoHeight` (the decoded stream's native size,
   not the on-screen size). IO plays `mediaLowResURL`, so IO snapshots are only as large as that file.
-- **UTC:** the playhead time (`dateFromAppSeconds(appSeconds, playheadDate)`), whole-second
-  precision. Players tolerate about 1 second of drift (IO) or more (HLS/MTX), so the stamp can
-  differ slightly from the exact frame time.
+- **UTC:** `getSnapshotFrameDate`.
+  - **MTX:** the recording is requested with an exact `start` time (`lastURLStartTime`), so the frame
+    time is that start plus the `<video>`'s `currentTime`. This is exact even though the player
+    only resyncs to the playhead after 10 seconds of drift.
+  - **IO / HLS:** the playhead time (`dateFromAppSeconds(appSeconds, playheadDate)`), whole-second
+    precision. These players tolerate about 1 second of drift (IO) or more (HLS), so the stamp can
+    differ slightly from the exact frame time.
 - **Overlay:** UTC text (`formatSnapshotUtcText`) drawn bottom-right on a translucent black box,
   font size 3.5% of image height (minimum 14px).
 - **File name:** `buildSnapshotFileName` → `<Source>_<DLn | activeVideoFileID>_<YYYY-MM-DDTHH-MM-SS>Z.png`
   (colons replaced for Windows). Both helpers are in the video utilities and unit-tested.
-- **Save prompt:** `window.showSaveFilePicker` (Chromium only). The picker is opened before any
-  other `await` so the click still counts as user activation. Other browsers fall back to an
-  `<a download>` link, which only prompts if the browser is set to ask where to save.
+- **Save prompt:** the frame is captured and encoded to PNG first; if that fails, the user gets an
+  alert and nothing is saved (no empty file is created). Then `window.showSaveFilePicker` (Chromium
+  only) asks where to save. The picker needs recent user activation (about 5 seconds in Chrome), so
+  if a slow IO proxy capture outlasts it and the picker throws `SecurityError`/`NotAllowedError`,
+  the snapshot falls back to a download. Other browsers always use an `<a download>` link, which
+  only prompts if the browser is set to ask where to save. The download's object URL is revoked
+  after 40 seconds, not immediately, because some browsers (e.g. Firefox) read the blob
+  asynchronously and cancel the download if it is revoked right after the click.
 - **Cross-origin:** browsers block JavaScript from reading pixels of a video served by another
   site unless that site sends CORS headers (`Access-Control-Allow-Origin`) and the `<video>` was
   requested with `crossOrigin`. Drawing such a video marks the canvas unreadable and
@@ -56,7 +68,7 @@ is shown; `.snapshotBtn` moves it down to `top: 40px`. It saves the current fram
     IO player keeps loading without `crossOrigin` (adding it would stop IO playback). On click,
     `videoNeedsSnapshotProxy` detects this, and `captureVideoSnapshot` loads a hidden `<video>`
     from the same-origin proxy route (below), seeks to the visible player's `currentTime`, and
-    captures that frame. The save dialog opens right away, in parallel with loading.
+    captures that frame. The save dialog opens after the frame has loaded.
 
 ## Snapshot proxy route (`/api/v1/restricted/videoSnapshotSource?url=...`)
 
@@ -67,6 +79,9 @@ Server code: `src/server/express/routes/restricted/videoSnapshotSource.ts` (test
 - Forwards the browser's `Range` header. IO supports range requests (`206 Partial Content`), so
   the browser downloads only the bytes for the requested frame, not the whole file (IO "low res"
   files can be over 2 GB).
+- Sends `Accept-Encoding: identity` upstream. Node's `fetch` silently decompresses gzip/br
+  responses, which would make the forwarded `Content-Length`/`Content-Range` wrong. If upstream
+  compresses anyway, `Content-Length` is not forwarded.
 - Aborts the upstream request when the browser closes the connection (browsers do this on seek).
 - IO video files need no sign-in (verified: `200`/`206` with no cookies), so the server can
   fetch them directly.

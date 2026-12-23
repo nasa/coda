@@ -76,7 +76,9 @@ router.get("/", async (req: Request, res: Response): Promise<void> => {
   const upstreamAbortController = new AbortController();
   res.on("close", () => upstreamAbortController.abort());
 
-  const upstreamRequestHeaders: Record<string, string> = {};
+  // Ask for the file as-is. Node's fetch silently decompresses gzip/br responses, which would
+  // make the upstream Content-Length and Content-Range wrong for the bytes sent to the browser.
+  const upstreamRequestHeaders: Record<string, string> = { "Accept-Encoding": "identity" };
   if (typeof req.headers.range === "string") upstreamRequestHeaders.Range = req.headers.range;
 
   let upstreamResponse: globalThis.Response;
@@ -115,7 +117,12 @@ router.get("/", async (req: Request, res: Response): Promise<void> => {
   }
 
   res.status(upstreamResponse.status);
+  // If upstream compressed the response anyway, the body is decompressed, so its lengths no
+  // longer match; let Express stream it without a Content-Length
+  const isUpstreamCompressed =
+    (upstreamResponse.headers.get("content-encoding") ?? "identity") !== "identity";
   for (const headerName of FORWARDED_RESPONSE_HEADERS) {
+    if (isUpstreamCompressed && headerName === "content-length") continue;
     const headerValue = upstreamResponse.headers.get(headerName);
     if (headerValue) res.setHeader(headerName, headerValue);
   }

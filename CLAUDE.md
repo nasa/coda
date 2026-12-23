@@ -117,4 +117,4 @@ REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `
 
 ## Component Docs Index
 
-- `src/components/panes/video/README.md` — video pane structure (IO/HLS/MTX players, header controls) and the snapshot (camera) button shown on hover below the fullscreen button: frame capture, UTC overlay, file naming, save dialog, cross-origin requirements, the `/api/v1/restricted/videoSnapshotSource` pass-through route used for Imagery Online snapshots, and where to allow other video hosts (`ALLOWED_VIDEO_SNAPSHOT_HOSTS`).
+- `src/components/panes/video/README.md` — video pane structure (IO/HLS/MTX players, header controls) and the shared snapshot (camera) button component shown on hover below the fullscreen button: frame capture, frame UTC time (exact for MTX), UTC overlay, file naming, save dialog, cross-origin requirements, the `/api/v1/restricted/videoSnapshotSource` pass-through route used for Imagery Online snapshots, and where to allow other video hosts (`ALLOWED_VIDEO_SNAPSHOT_HOSTS`).

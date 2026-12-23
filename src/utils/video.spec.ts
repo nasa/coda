@@ -12,6 +12,8 @@ import {
   formatSnapshotUtcText,
   videoNeedsSnapshotProxy,
   buildVideoSnapshotProxyUrl,
+  getSnapshotFrameDate,
+  captureVideoSnapshot,
 } from "./video";
 
 /**
@@ -512,5 +514,134 @@ describe("buildVideoSnapshotProxyUrl", () => {
     expect(buildVideoSnapshotProxyUrl("https://io.jsc.nasa.gov/a b/video/x.mp4?t=1&u=2")).toBe(
       "/api/v1/restricted/videoSnapshotSource?url=https%3A%2F%2Fio.jsc.nasa.gov%2Fa%20b%2Fvideo%2Fx.mp4%3Ft%3D1%26u%3D2"
     );
+  });
+});
+
+describe("getSnapshotFrameDate", () => {
+  test("uses the video start time plus the playback position when the start time is known", () => {
+    // The playhead says 14:46:21, but the MTX video has drifted and is showing 14:46:26.5
+    expect(
+      getSnapshotFrameDate({
+        videoStartUtc: "2026-12-22T14:46:00Z",
+        videoCurrentTimeSeconds: 26.5,
+        appSeconds: 14 * 3600 + 46 * 60 + 21,
+        playheadDate: "2026-12-22T00:00:00.000Z",
+      }).toISOString()
+    ).toBe("2026-12-22T14:46:26.500Z");
+  });
+
+  test("uses the playhead time when the video start time is not known", () => {
+    expect(
+      getSnapshotFrameDate({
+        videoStartUtc: null,
+        videoCurrentTimeSeconds: 999,
+        appSeconds: 14 * 3600 + 46 * 60 + 21,
+        playheadDate: "2026-12-22T00:00:00.000Z",
+      }).toISOString()
+    ).toBe("2026-12-22T14:46:21.000Z");
+  });
+});
+
+describe("captureVideoSnapshot", () => {
+  /** Minimal browser globals so the snapshot flow can run in the Node test environment */
+  const stubBrowser = ({ pngEncodingSucceeds }: { pngEncodingSucceeds: boolean }) => {
+    const anchor = { href: "", download: "", click: vi.fn() };
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        drawImage: vi.fn(),
+        measureText: () => ({ width: 100 }),
+        fillRect: vi.fn(),
+        fillText: vi.fn(),
+        getImageData: vi.fn(),
+      }),
+      toBlob: (callback: (blob: Blob | null) => void) =>
+        callback(pngEncodingSucceeds ? new Blob(["png"]) : null),
+    };
+    vi.stubGlobal("HTMLMediaElement", { HAVE_CURRENT_DATA: 2 });
+    vi.stubGlobal("alert", vi.fn());
+    vi.stubGlobal("document", {
+      createElement: (tagName: string) => (tagName === "canvas" ? canvas : anchor),
+      body: { appendChild: vi.fn(), removeChild: vi.fn() },
+    });
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:snapshot");
+    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    return { anchor, createObjectURL, revokeObjectURL };
+  };
+
+  const stubSaveFilePicker = (showSaveFilePicker: () => Promise<unknown>) => {
+    vi.stubGlobal("window", {
+      location: { origin: "https://coda.fit.nasa.gov" },
+      showSaveFilePicker,
+    });
+  };
+
+  const captureArguments = () => ({
+    videoElement: {
+      readyState: 4,
+      videoWidth: 1920,
+      videoHeight: 1080,
+      currentTime: 5,
+      currentSrc: "blob:https://coda.fit.nasa.gov/0b6f1c1e",
+      crossOrigin: "anonymous",
+    } as unknown as HTMLVideoElement,
+    source: "ISS" as Source,
+    channel: 0,
+    activeVideoFileID: "",
+    appSeconds: 3600,
+    playheadDate: "2026-12-22T00:00:00.000Z",
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  test("does not open the save dialog when the frame cannot be captured", async () => {
+    stubBrowser({ pngEncodingSucceeds: false });
+    const showSaveFilePicker = vi.fn();
+    stubSaveFilePicker(showSaveFilePicker);
+
+    await captureVideoSnapshot(captureArguments());
+
+    expect(showSaveFilePicker).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith("Snapshot failed: Could not encode snapshot as PNG");
+  });
+
+  test("writes the captured PNG to the file the user chose", async () => {
+    stubBrowser({ pngEncodingSucceeds: true });
+    const write = vi.fn();
+    const close = vi.fn();
+    const showSaveFilePicker = vi.fn(async () => ({
+      createWritable: async () => ({ write, close }),
+    }));
+    stubSaveFilePicker(showSaveFilePicker);
+
+    await captureVideoSnapshot(captureArguments());
+
+    expect(showSaveFilePicker).toHaveBeenCalledWith(
+      expect.objectContaining({ suggestedName: "ISS_DL1_2026-12-22T01-00-00Z.png" })
+    );
+    expect(write).toHaveBeenCalledWith(expect.any(Blob));
+    expect(close).toHaveBeenCalled();
+  });
+
+  test("falls back to a download when the save dialog is refused after a slow capture", async () => {
+    vi.useFakeTimers();
+    const { anchor, revokeObjectURL } = stubBrowser({ pngEncodingSucceeds: true });
+    stubSaveFilePicker(async () => {
+      throw new DOMException("Must be handling a user gesture", "SecurityError");
+    });
+
+    await captureVideoSnapshot(captureArguments());
+
+    expect(anchor.download).toBe("ISS_DL1_2026-12-22T01-00-00Z.png");
+    expect(anchor.click).toHaveBeenCalled();
+    // The object URL must stay alive until the browser has read the blob
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    vi.runAllTimers();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:snapshot");
   });
 });
