@@ -131,7 +131,7 @@
     "stylelint-config-standard": "40.0.0",
     "tle.js": "5.0.2",
     "typescript": "6.0.3",
-    "undici": "8.5.0",
+    "undici": "8.14.1",
     "uuid": "14.0.1",
     "vite": "8.1.0",
     "vite-plugin-mkcert": "2.1.0",
