@@ -33,5 +33,9 @@ export const getUser = (req: Request): EmssUser | Error => {
   if (process.env.MOCK_USER === "true") {
     return getMockUser();
   }
-  return getUserFromJWT(req);
+  try {
+    return getUserFromJWT(req);
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
+  }
 };
