@@ -1,5 +1,5 @@
 import isEqual from "lodash/isEqual";
-import { setupFetchFns, fetchWithAuth } from "packages/fetchFns";
+import { setupFetchFns, fetchWithAuth, watchSocketForExpiredSession } from "packages/fetchFns";
 import { getCurrentUser } from "packages/getCurrentUser";
 import ConsoleLogger from "utils/logging/consoleLogger";
 import { Dispatch, FunctionComponent, SetStateAction, useEffect, useRef, useState } from "react";
@@ -54,6 +54,7 @@ const SocketClient: FunctionComponent<{
     if (!user || !source || !playheadDate) return;
 
     let restrictedRequest = 0;
+    let stopWatchingAuth: (() => void) | null = null;
     const socketUrl = window.location.origin;
 
     const timerId = setTimeout(() => {
@@ -71,6 +72,9 @@ const SocketClient: FunctionComponent<{
       }
 
       const currentSocket = socket.current;
+      stopWatchingAuth = watchSocketForExpiredSession(currentSocket, () => {
+        socket.current = null;
+      });
 
       currentSocket.on("connect", () => {
         const visitorData: VisitorData = {
@@ -225,6 +229,8 @@ const SocketClient: FunctionComponent<{
       restrictedRequest++; // Ignore pending responses for the previous user, source or date.
       dispatch(setRestrictedManifest(null));
       clearTimeout(timerId);
+      stopWatchingAuth?.();
+      stopWatchingAuth = null;
       if (socket.current) {
         socket.current.removeAllListeners();
         socket.current.disconnect();

@@ -57,6 +57,17 @@ describe("getUser", () => {
       expect(getUserFromJWTMock).toHaveBeenCalledWith(mockRequest);
       expect(result).toEqual(expectedError);
     });
+
+    it("should return Error when getUserFromJWT throws", () => {
+      const thrown = new TypeError("Cannot read properties of null");
+      getUserFromJWTMock.mockImplementation(() => {
+        throw thrown;
+      });
+
+      const result = getUser(mockRequest as Request);
+
+      expect(result).toBe(thrown);
+    });
   });
 
   describe("with mock user enabled", () => {

@@ -160,7 +160,8 @@ interface ServerToClientEvents {
 
 interface ClientToServerEvents {
   visitorJoin: (payload: VisitorData) => void;
-  joinInspector: () => void;
+  /** Joins the inspector room; the acknowledgement reports whether the user is a superuser */
+  joinInspector: (acknowledge?: (authorized: boolean) => void) => void;
   leaveInspector: () => void;
 }
 
