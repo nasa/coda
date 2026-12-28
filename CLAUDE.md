@@ -75,7 +75,7 @@ REST API is served at `/api/v1/`. Key route groups: `/db/*` (CRUD), `/emss/*`, `
 
 - **TypeScript strict mode** throughout; `baseUrl: "./src"` enables `import from "components/..."` style imports.
 - **MikroORM RequestContext** wraps each HTTP request for identity-map isolation.
-- **Socket.IO** handles real-time updates: GPS, sequences, video/photo timeline, ephemeris. (Talkybot connects directly client-to-server, not through CODA's socket.)
+- **Socket.IO** handles real-time updates: GPS, sequences, video/photo timeline, ephemeris. (Talkybot connects directly client-to-server, not through CODA's socket.) The client socket retries reconnecting indefinitely on `coda.fit.nasa.gov` and up to 500 times elsewhere (`isProductionServerURL` in `SocketClient`).
 - **Redux** uses `useAppSelector` / `useAppDispatch` wrappers — ESLint enforces this; bare `useSelector`/`useDispatch` imports are forbidden.
 - **Lodash**: import specific functions only (`import sortBy from "lodash/sortBy"`), not the full package.
 - **CSS Modules** for all component styling; Stylelint enforces CSS module best practices.

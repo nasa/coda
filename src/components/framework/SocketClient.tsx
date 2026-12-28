@@ -19,6 +19,18 @@ import { refEqual, useAppSelector } from "utils/useAppSelector";
 import { isDataTypeValidForSource } from "utils/sourceDataTypeMap";
 import { usePlayheadDate } from "store/hooks";
 
+/**
+ * Callers pass an origin (`https://coda.fit.nasa.gov`), so compare its hostname. Fall back to
+ * comparing the raw string when `URL` cannot parse it.
+ */
+export const isProductionServerURL = (serverURL: string): boolean => {
+  try {
+    return new URL(serverURL).hostname === "coda.fit.nasa.gov";
+  } catch {
+    return serverURL === "coda.fit.nasa.gov";
+  }
+};
+
 const SocketClient: FunctionComponent<{
   socketStatus: ClientSocketStatus;
   setSocketStatus: Dispatch<SetStateAction<ClientSocketStatus>>;
@@ -66,7 +78,7 @@ const SocketClient: FunctionComponent<{
         socket.current = io(socketUrl, {
           transports: ["websocket"],
           path: "/api/v1/socketio",
-          reconnectionAttempts: socketUrl === "coda.fit.nasa.gov" ? Infinity : 10,
+          reconnectionAttempts: isProductionServerURL(socketUrl) ? Infinity : 500,
         });
       }
 
