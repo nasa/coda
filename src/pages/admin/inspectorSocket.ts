@@ -1,5 +1,6 @@
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
+import { watchSocketForExpiredSession } from "packages/fetchFns";
 import { getCurrentUser } from "packages/getCurrentUser";
 import { isSuperuser } from "utils/user";
 
@@ -41,8 +42,11 @@ export const connectInspectorSocket = ({
 }: ConnectInspectorSocketOptions): (() => void) => {
   let active = true;
   let socket: InspectorClientSocket | null = null;
+  let stopWatchingAuth: (() => void) | null = null;
 
   const teardown = (leaveRoom: boolean): void => {
+    stopWatchingAuth?.();
+    stopWatchingAuth = null;
     if (!socket) return;
     const current = socket;
     socket = null;
@@ -73,6 +77,11 @@ export const connectInspectorSocket = ({
 
     const nextSocket = createSocketFn(origin ?? window.location.origin);
     socket = nextSocket;
+    stopWatchingAuth = watchSocketForExpiredSession(nextSocket, () => {
+      active = false;
+      stopWatchingAuth = null;
+      socket = null;
+    });
 
     nextSocket.on("connect", () => {
       if (!active) return;

@@ -194,9 +194,19 @@ export const sharedAuthPlugin = (options: SharedAuthOptions): Plugin => ({
           if (isIdentityHeader(name)) delete req.headers[name];
         }
 
+        // Node detaches its HTTP socket error listener once an upgrade begins; guard the socket
+        // while shared auth runs so a client reset cannot crash the dev server.
+        const handleUpgradeSocketError = (): void => {
+          socket.destroy();
+        };
+        socket.on("error", handleUpgradeSocketError);
+
         void verifySharedAuth(req.headers.cookie || "")
           .then((auth) => {
-            if (socket.destroyed) return;
+            if (socket.destroyed || !socket.writable) {
+              if (!socket.destroyed) socket.destroy();
+              return;
+            }
             if (auth.statusCode === 401) {
               socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
               return;
@@ -217,12 +227,17 @@ export const sharedAuthPlugin = (options: SharedAuthOptions): Plugin => ({
               return;
             }
             req.headers["x-access-token"] = token;
+            // Vite's proxy upgrade listener attaches its own socket error handler.
+            socket.off("error", handleUpgradeSocketError);
             for (const listener of existingUpgradeListeners) {
               listener.call(httpServer, req, socket, head);
             }
           })
           .catch(() => {
-            if (socket.destroyed) return;
+            if (socket.destroyed || !socket.writable) {
+              if (!socket.destroyed) socket.destroy();
+              return;
+            }
             socket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
           });
       });

@@ -227,4 +227,38 @@ describe("connectInspectorSocket", () => {
     expect(onConnectionStatusChange).toHaveBeenLastCalledWith("failed");
     expect(onConnectionError).toHaveBeenLastCalledWith("Unauthorized: Authentication required");
   });
+
+  it("disconnects and redirects to the current URL when connect_error finds an expired session", async () => {
+    const fakeSocket = createFakeSocket();
+    const onUnauthorized = vi.fn();
+    const location = {
+      pathname: "/admin/socket-status",
+      search: "?filter=active",
+      href: "https://coda.fit.nasa.gov/admin/socket-status?filter=active",
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
+    vi.stubGlobal("window", { location });
+
+    try {
+      connectInspectorSocket({
+        onConnectionStatusChange: vi.fn(),
+        onUnauthorized,
+        registerListeners: vi.fn(),
+        getCurrentUserFn: vi.fn().mockResolvedValue(makeUser(["CODA-Superuser"])),
+        createSocketFn: vi.fn(() => fakeSocket as unknown as InspectorClientSocket),
+        origin: "https://coda.fit.nasa.gov",
+      });
+
+      await flushMicrotasks();
+      fakeSocket.fire("connect_error", new Error("websocket error"));
+      await flushMicrotasks();
+
+      expect(fakeSocket.removeAllListeners).toHaveBeenCalledTimes(1);
+      expect(fakeSocket.disconnect).toHaveBeenCalledTimes(1);
+      expect(location.href).toBe("/admin/socket-status?filter=active");
+      expect(onUnauthorized).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

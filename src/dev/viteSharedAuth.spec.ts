@@ -2,6 +2,7 @@ import { createServer as createHttpServer } from "node:http";
 import type { IncomingMessage, Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
+import type { Duplex } from "node:stream";
 import type { Request } from "express";
 import { createServer as createViteServer } from "vite";
 import type { ViteDevServer } from "vite";
@@ -43,6 +44,7 @@ describe("Vite shared-auth gateway", () => {
   let apiCalls = 0;
   let authCalls: { path: string; cookie: string; token?: string; redirect?: string }[];
   let apiCookie: string | undefined;
+  let onAuthRequest: (() => Promise<void>) | undefined;
 
   beforeAll(async () => {
     auth = createHttpServer((req, res) => {
@@ -54,14 +56,21 @@ describe("Vite shared-auth gateway", () => {
       });
       const authenticated = req.headers.cookie?.includes("EMSS_SESSION=valid");
       if (req.url === "/oauth2/auth") {
-        res.setHeader("Set-Cookie", refreshCookies);
-        if (authStatus === 202 && authenticated) {
-          if (supplyToken) res.setHeader("X-Auth-Request-Access-Token", token);
-          res.setHeader("X-Auth-Request-User", "real-user");
-          res.setHeader("X-Auth-Request-Email", "real-user@nasa.gov");
-          res.writeHead(202);
-        } else res.writeHead(authStatus === 202 ? 401 : authStatus);
-        res.end();
+        const respond = () => {
+          res.setHeader("Set-Cookie", refreshCookies);
+          if (authStatus === 202 && authenticated) {
+            if (supplyToken) res.setHeader("X-Auth-Request-Access-Token", token);
+            res.setHeader("X-Auth-Request-User", "real-user");
+            res.setHeader("X-Auth-Request-Email", "real-user@nasa.gov");
+            res.writeHead(202);
+          } else res.writeHead(authStatus === 202 ? 401 : authStatus);
+          res.end();
+        };
+        if (onAuthRequest) {
+          void onAuthRequest().then(respond);
+        } else {
+          respond();
+        }
       } else if (req.url === "/oauth2/userinfo") {
         res.setHeader("Content-Type", "application/json");
         res.writeHead(authenticated ? 200 : 401);
@@ -131,6 +140,7 @@ describe("Vite shared-auth gateway", () => {
     apiCalls = 0;
     authCalls = [];
     apiCookie = undefined;
+    onAuthRequest = undefined;
   });
 
   afterAll(async () => {
@@ -287,6 +297,47 @@ describe("Vite shared-auth gateway", () => {
         client.close();
       });
     }
+  });
+
+  it("handles upgrade socket errors while shared auth is in flight without crashing", async () => {
+    let releaseAuth!: () => void;
+    let notifyAuthStarted!: () => void;
+    const authStarted = new Promise<void>((done) => {
+      notifyAuthStarted = done;
+    });
+    const authGate = new Promise<void>((done) => {
+      releaseAuth = done;
+    });
+    onAuthRequest = () => {
+      notifyAuthStarted();
+      return authGate;
+    };
+
+    let upgradeSocket: Duplex | undefined;
+    vite.httpServer?.prependOnceListener("upgrade", (_req, socket) => {
+      upgradeSocket = socket;
+    });
+
+    const client = new WebSocket(`${baseUrl.replace("http:", "ws:")}/api/v1/socketio`, {
+      headers: { Cookie: "EMSS_SESSION=valid" },
+    });
+    const clientClosed = new Promise<void>((done) => {
+      client.once("close", () => done());
+      client.once("error", () => {});
+    });
+
+    await authStarted;
+    expect(upgradeSocket).toBeDefined();
+    expect(upgradeSocket!.listenerCount("error")).toBeGreaterThan(0);
+
+    expect(() => upgradeSocket!.emit("error", new Error("ECONNRESET"))).not.toThrow();
+    expect(upgradeSocket!.destroyed).toBe(true);
+
+    releaseAuth();
+    await clientClosed;
+    await new Promise<void>((done) => setTimeout(done, 25));
+
+    expect(apiCalls).toBe(0);
   });
 
   it("relays the sign-in redirect and CSRF cookie to the browser", async () => {
